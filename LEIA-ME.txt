@@ -1,0 +1,177 @@
+LEIA-ME — CAR LAUNCHER 0.9 EXPERIMENTAL
+Data: 26/10/2026
+Base: MainActivity.kt e LauncherBluetoothPanel.kt enviados por Fabio, com as alterações do Claude.
+Veículo informado: Renault Fluence 2012 Dynamique CVT.
+
+1. STATUS HONESTO
+Código-fonte completo para substituir/adicionar no projeto existente. Não é APK.
+NÃO houve compilação Gradle/Android, execução em emulador nem teste na central.
+O ambiente de geração não possui Java, Gradle, Kotlin compiler ou Android SDK.
+Foram feitas verificações estruturais de delimitadores Kotlin, XML do Manifest,
+referências locais e duplicidade dos nomes de classes. Isso NÃO comprova compilação.
+É uma versão experimental, não uma versão validada para uso dirigindo.
+Não interaja com menus, ajuste fontes ou configure a viagem enquanto dirige.
+
+2. ARQUIVOS E INSTALAÇÃO
+ANTES: exporte um backup na versão atual e guarde o projeto funcional fora da pasta app/src.
+SUBSTITUIR na pasta app/src/main/java/com/fabio/carlauncher/:
+- MainActivity.kt
+- LauncherBluetoothPanel.kt
+- Visuals.kt (intencionalmente só contém package e comentário)
+ADICIONAR na mesma pasta:
+- LauncherExtras.kt
+- LauncherTripService.kt
+SUBSTITUIR app/src/main/AndroidManifest.xml pelo Manifest fornecido.
+Não cole os arquivos uns dentro dos outros. Cada arquivo deve existir uma única vez.
+Remova dessa pasta backups .kt como Visualsbkp.kt e MainActivityAntigo.kt.
+MediaListener, MediaButtonView, WeatherGlyphView e OemSymbol continuam dentro de MainActivity.kt.
+Não crie novas cópias dessas classes.
+
+GRADLE: mantenha namespace/applicationId com.fabio.carlauncher e as configurações atuais.
+Não foram fornecidos seus arquivos Gradle; por isso não inventamos uma versão de plugin.
+Não há bibliotecas novas: APIs Android/Kotlin e org.json.
+Requer compileSdk pelo menos 33, como o Bluetooth anterior; prefira o SDK já usado pelo projeto.
+O Manifest inclui permissão específica de localização em foreground para Android recente.
+Não há necessidade de elevar targetSdk só para usar esta versão na central Android 10.
+O código presume Android 6/API 23 ou posterior.
+
+3. O QUE FOI IMPLEMENTADO NO CÓDIGO
+- Preserva tema claro, escuro e Auto; Auto usa nascer/pôr do sol da previsão e fallback 06h/18h.
+- Preserva fontes importadas, peso, tamanho de texto, app drawer, atalhos e mídia com marquee.
+- Velocidade à esquerda, relógio/data ao lado, mídia, Bluetooth e clima.
+- Colunas de velocidade/relógio mais próximas e compactas.
+- Bluetooth recebe isNight e acompanha cores claro/escuro (detecção ainda depende do firmware).
+- Duas páginas de cinco cartões; deslize horizontal na área dos cartões ou toque no indicador.
+- Página 2 tem cinco Favoritos vazios, configuráveis por toque/long press.
+- Favoritos, indicador/página e atalhos são persistidos.
+- Toque/segure o bloco de velocidade para abrir controles de viagem.
+- Menu 'Viagem GPS e consumo' e 'Viagem, alertas e personalização'.
+- Viagem GPS em serviço de primeiro plano, iniciada manualmente, com notificação e botão Pausar.
+- O serviço não é encerrado só porque você abriu Waze/Maps ou trocou o tema.
+- Alerta visual de velocidade configurável e desativável, em âmbar, sem piscar/sem som.
+- Referência de consumo km/l, preço/litro e média do computador de bordo informada manualmente.
+- Imagem de fundo importável, escurecimento ajustável e 'Restaurar fundo original'.
+- Modo estacionado opcional, desligado por padrão: relógio grande após 3, 5 ou 10 min
+  com GPS indicando baixa velocidade e sem interação; toque/movimento devolvem a home.
+- Backup v2 das preferências novas e papel de parede, além de atalhos/fontes/tema.
+- Importação de backup v1 mantida; nesse caso novas opções locais não são substituídas.
+- Opção obsoleta 'Mostrar altitude' retirada da tela de aparência; relógio ocupa esse espaço.
+
+4. VIAGEM: COMO USAR E O QUE OS NÚMEROS SIGNIFICAM
+1) Ative GPS e conceda localização precisa.
+2) Abra Viagem GPS e consumo, toque Iniciar / continuar.
+3) Em Android 13+, é solicitada notificação uma vez. Se negar, uma tentativa seguinte
+   ainda pode iniciar o serviço, sujeita às regras do sistema; mantenha a notificação permitida.
+4) A viagem passa a acumular; abrir outro aplicativo não pausa intencionalmente o serviço.
+5) Pausar interrompe a acumulação. Iniciar / continuar retoma os totais.
+6) Zerar pede confirmação, limpa os totais e pausa.
+
+Distância: ESTIMATIVA pela integração temporal da velocidade GPS, NÃO leitura de hodômetro/CAN.
+Não soma indiscriminadamente distâncias entre coordenadas, para reduzir deriva parado.
+Filtra amostras com idade >5 s, precisão horizontal >30 m, precisão de velocidade >2 m/s
+(quando informada), velocidades >252 km/h, acelerações/saltos implausíveis.
+Abaixo de 4 km/h considera parado; portanto manobras e trânsito muito lento são subestimados.
+Intervalos entre amostras >5 s não são unidos; túneis e perdas de sinal causam subcontagem.
+Máxima exige duas velocidades válidas consecutivas e usa a menor delas, evitando um pico isolado.
+Tempo total conta a sessão ativa, inclusive paradas e ausência de GPS; exclui pausa manual.
+Tempo em movimento soma apenas intervalos GPS válidos com movimento nas duas pontas.
+Média total = distância estimada / tempo total: pode ficar subestimada se houve perda de GPS.
+Média em movimento = distância estimada / tempo em movimento válido.
+'GPS observado' é tempo coberto por intervalos válidos; não significa cobertura de todo o trajeto.
+Totais são gravados aproximadamente a cada 5 s e ao encerrar; falha abrupta pode perder os últimos segundos.
+Tela de viagem é um retrato dos dados persistidos: feche/reabra para atualizar.
+Não há gravação de rota/histórico de coordenadas em arquivo: apenas totais e estatísticas.
+As coordenadas recentes existem apenas na memória enquanto o serviço está ativo.
+
+IMPORTANTE: serviço START_NOT_STICKY. Não inicia ao ligar a central e não reinicia sozinho
+após o Android matar o processo. Totais ficam salvos; é necessário tocar Iniciar novamente.
+Não sabemos ainda como o firmware trata suspensão, corte de ACC e encerramento de apps.
+Compare o trip com o percurso real apenas depois de testar; não use como instrumento calibrado.
+
+5. ALERTA DE VELOCIDADE
+Menu > Viagem, alertas e personalização > Alerta de velocidade.
+Escolha de 20 a 250 km/h, salvo como inteiro. Desativado por padrão.
+Âmbar quando a leitura válida ultrapassa o limite; volta ao normal abaixo do limite menos 3 km/h.
+É apenas aviso visual relativo ao valor que VOCÊ digitou; não reconhece limite da via.
+Sem velocidade válida, mostra '--' e remove o alerta.
+
+6. CONSUMO: NÃO É LEITURA REAL DO MOTOR
+Referência: km/l que você escolhe (padrão 10 km/l apenas como valor inicial editável).
+Combustível projetado = distância GPS / referência.
+Custo projetado = combustível projetado x preço informado por litro.
+Preço padrão zero: configure para obter projeção de custo útil.
+Média do computador de bordo: preenchida MANUALMENTE, zero significa não informado.
+A comparação exibe a diferença entre essa média manual e a referência escolhida.
+Não há cálculo independente do consumo real, nível de tanque, autonomia real ou injeção.
+Não confunda média de velocidade km/h com consumo km/l.
+
+7. PAPEL DE PAREDE
+Menu > Viagem, alertas e personalização > Papel de parede.
+Importa imagem pelo seletor do Android; não precisa dar acesso amplo ao armazenamento.
+Entrada até 12 MB, redimensionada por amostragem para no máximo 1920 x 1080 e salva em JPEG.
+Pode haver perda de nitidez, transparência e orientação EXIF de fotos de celular.
+Escurecimento de 0 a 90%; padrão 65%. Fundo original sempre pode ser restaurado.
+A imagem fica atrás dos cartões, que permanecem sólidos para preservar leitura.
+
+8. MODO ESTACIONADO: LIMITAÇÃO IMPORTANTE
+Não lê freio de mão, seletor P, ignição ou velocidade CAN.
+É só uma tela de repouso baseada em GPS de baixa velocidade e inatividade, não prova de estacionamento.
+Só aparece com home visível e foco, nunca substitui aplicativo de navegação aberto.
+Sem GPS confiável não ativa; se perder a validade, sai. Movimento >=4 km/h ou toque também sai.
+Pode ativar numa parada longa/semaforo; deixe DESATIVADO se esse comportamento não servir.
+Não altera brilho, volume ou energia do carro.
+
+9. BACKUP E RESTAURAÇÃO
+Exporte antes de trocar APK ou restaurar outro backup.
+v2 inclui todos os atalhos (incluindo Favoritos), fontes importadas, tema e novas preferências,
+mais imagem interna de papel de parede (até 3 MB).
+Limite de arquivo importado: 28 MB. Fontes: até 4 MB por slot.
+v1 é aceito nesta versão; NÃO conte que versões antigas leiam v2.
+Não exporta sessão ativa, totais/estatísticas da viagem, permissões Android nem apps instalados.
+Restaurar preferências não zera o trip local nem inicia/pausa o serviço.
+Os totais locais são preservados. Para zerá-los use o botão Zerar viagem.
+Guarda before-restore.json internamente antes de aplicar. Não é um segundo botão de rollback.
+Valida formato/valores/fontes/imagem; falha de armazenamento durante gravação pode deixar restauração parcial.
+Não há transação atômica entre vários arquivos. Guarde SEMPRE seu backup exportado fora do app.
+Backup pode incluir fontes/imagem com licenças específicas; não redistribua sem autorização.
+
+10. FONTES
+Importação real de TTF/OTF até 4 MB. Google Sans e Samsung Sans são slots de seleção,
+não arquivos embutidos nem um verificador de identidade de fonte.
+Forneça arquivos verdadeiros que você tenha direito de usar.
+Não há download automático de fonte.
+Android anterior ao API 28 pode exibir peso Médio igual ao Regular.
+Nem todo arquivo suporta todos os pesos/glyphs; confira acentos e números na central.
+
+11. O QUE CONTINUA PENDENTE / NÃO IMPLEMENTADO
+- CAN: velocidade do veículo, temperatura externa real, tensão, portas, climatização etc.
+- Ainda não lemos com.hcn.autocan nem interfaces/serviços da MCU.
+- Frequência/nome de rádio HCN no widget: depende de APK/protocolo. Não há placeholder inventado.
+- Mídia permanece via MediaSession; rádio/Bluetooth só aparecem se publicarem sessão compatível.
+- Bluetooth proprietário pode não ser visível pelas APIs padrão; Status indisponível é um resultado possível.
+- Previsão segue serviço online; não é a temperatura externa do sensor do Fluence.
+- Sem previsão horária/alerta de chuva na segunda página; ela é de atalhos nesta entrega.
+- Sem ajuste de volume, brilho, volante, câmera de ré, CAN write ou comandos ao veículo.
+- Sem dados OBD, velocidade 'exata' CAN ou garantia de que a caixa CAN repassa todos os sinais.
+
+12. ROTEIRO DE TESTE (COM CARRO PARADO / PASSAGEIRO)
+A) Compilar no Android Studio. Se erro, enviar a PRIMEIRA mensagem completa com arquivo/linha.
+B) Confirmar abertura, tema claro/escuro/Auto, fontes e marquee.
+C) Testar página 2, trocar um Favorito, fechar e reabrir.
+D) Importar imagem, ajustar escurecimento, voltar ao original.
+E) Exportar backup v2, trocar opção e restaurar. Confirmar fonte/Favoritos/imagem.
+F) Viagem: iniciar, confirmar notificação, abrir navegação e retornar após percurso seguro.
+G) Pausar: observar que totais param; retomar; testar zerar.
+H) Alertas: preferir emulador/simulação de GPS; NÃO exceder limite legal para testar.
+I) Modo estacionado: teste parado com GPS válido, toque para sair e desative se não quiser.
+J) Bluetooth: conectar/desconectar celular; testar tema claro e escuro.
+K) Só após validar, investigar APK CAN/rádio no Fluence.
+
+13. OBSERVAÇÕES SOBRE O FIRMWARE
+Sua central informa Android 10/API 29 e plataforma UIS8581A/SP9863A.
+As restrições de permissões/preservação do serviço variam com targetSdk e firmware.
+O Manifest completo fornecido usa permissões de serviço de localização e notificação,
+mas não solicita ACCESS_BACKGROUND_LOCATION nem cria início automático em segundo plano.
+Serviço é iniciado por ação explícita a partir da Activity visível.
+Se o fornecedor impedir notificações/serviços ou fechar o processo na suspensão, será necessário
+investigar a configuração da central, sem contornar isso com código inseguro ou root às cegas.

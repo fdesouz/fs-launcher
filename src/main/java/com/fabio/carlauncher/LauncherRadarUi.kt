@@ -1,0 +1,210 @@
+package com.fabio.carlauncher
+
+import android.Manifest
+import android.app.*
+import android.content.*
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.location.Location
+import android.net.Uri
+import android.os.*
+import android.text.InputType
+import android.view.*
+import android.widget.*
+import java.util.Date
+
+class LauncherRadarUi(private val host: Activity, private val root: FrameLayout, private val night: () -> Boolean = { true }) {
+    private val prefs=LauncherRadarStore.prefs(host)
+    private val h=Handler(Looper.getMainLooper())
+    private var active=false
+    private var shown=0L
+    private var banner:View?=null
+    private var demo=false
+    private var importing=false
+    private var bannerAt=0L
+    private fun dp(v:Int)=(v*host.resources.displayMetrics.density+0.5f).toInt()
+    private fun dialog()=LauncherDialogs.builder(host,night())
+    private fun toast(text:String)=Toast.makeText(host,text,Toast.LENGTH_LONG).show()
+    private val ticker=object:Runnable {
+        override fun run() {
+            if(!active) return
+            val e=LauncherRadarService.event
+            if(e!=null && e.serial!=shown && SystemClock.elapsedRealtime()-LauncherRadarService.eventAt<10000L) {
+                shown=e.serial; showEvent(e)
+            }
+            if(banner!=null && SystemClock.elapsedRealtime()-bannerAt>10000L) hide()
+            h.postDelayed(this,500L)
+        }
+    }
+    fun resume() { active=true; h.removeCallbacks(ticker); h.post(ticker) }
+    fun pause() { active=false; h.removeCallbacks(ticker); hide(); if(demo) LauncherRadarAudio.stop(); demo=false }
+    fun destroy() { pause() }
+    private fun hide() { banner?.let{root.removeView(it)}; banner=null }
+    private fun showEvent(e:LauncherRadarEvent) {
+        hide(); val category=if(e.demo) previewCategory else LauncherRadarStore.category(host,e.point.type)
+        val limit=e.point.speed
+        val row=LinearLayout(host).apply {
+            orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(12),dp(8),dp(16),dp(8))
+            background=GradientDrawable().apply { setColor(Color.parseColor("#F020252D")); cornerRadius=dp(18).toFloat(); setStroke(dp(1),Color.parseColor("#64748B")) }
+            addView(ImageView(host).apply { setImageDrawable(LauncherRadarIcon(category,limit)) },LinearLayout.LayoutParams(dp(76),dp(76)))
+            addView(LinearLayout(host).apply {
+                orientation=LinearLayout.VERTICAL; setPadding(dp(12),0,0,0)
+                addView(TextView(host).apply { text=LauncherRadarStore.categoryName(category); textSize=21f; setTextColor(Color.WHITE); maxLines=2 })
+                addView(TextView(host).apply {
+                    text="${e.meters} m"+(if(limit>0) " · limite $limit km/h" else " · limite não informado")
+                    textSize=17f; setTextColor(Color.parseColor("#CBD5E1"))
+                })
+            },LinearLayout.LayoutParams(0,-2,1f))
+            isClickable=true; setOnClickListener{hide()}
+        }
+        root.addView(row,FrameLayout.LayoutParams(minOf(dp(560),(host.resources.displayMetrics.widthPixels-dp(48)).coerceAtLeast(dp(300))),-2,Gravity.TOP or Gravity.START).apply{topMargin=dp(146);leftMargin=dp(30)})
+        banner=row; bannerAt=SystemClock.elapsedRealtime()
+    }
+    private var previewCategory="fixed"
+    fun showMenu() {
+        val options=arrayOf("Prévia dos ícones e bipes", "Importar TXT iGO", "Conferir categorias TYPE", "Confirmar categorias conferidas", "Ativar monitor GPS", "Parar monitor", "Distâncias dos avisos", "Som: "+(if(prefs.getBoolean("sound",true)) "ligado" else "desligado"), "Intensidade do bipe", "Informações da base", "Remover base", "Perfil MapaRadar Primo", "Categorias com aviso")
+        dialog().setTitle("Radares — experimental").setItems(options){_,i->
+            when(i) {
+                0->previewMenu()
+                1->pickFile()
+                2->mapCategories()
+                3-> {
+                    if(!LauncherRadarStore.file(host).isFile) toast("Importe a base primeiro.")
+                    else dialog().setTitle("Categorias conferidas?").setMessage("Confirme só depois de verificar os códigos TYPE da sua exportação. Pontos sem classificação terão aviso genérico. Confira o resumo antes de ativar. A importação não confirma que os pontos estão atualizados.")
+                        .setPositiveButton("Confirmar"){_,_->prefs.edit().putBoolean("mapping_confirmed",true).apply()}.setNegativeButton("Cancelar",null).show()
+                }
+                4->start()
+                5->{prefs.edit().putBoolean("enabled",false).apply(); host.stopService(Intent(host,LauncherRadarService::class.java)); hide()}
+                6->distanceDialog()
+                7->prefs.edit().putBoolean("sound",!prefs.getBoolean("sound",true)).apply()
+                8->number("Intensidade relativa: 10 a 100",prefs.getInt("volume",60),10,100){prefs.edit().putInt("volume",it).apply()}
+                9->dialog().setTitle("Base e monitor").setMessage("Pontos: ${prefs.getInt("point_count",0)}\nImportada: ${if(prefs.getLong("imported_at",0)>0) Date(prefs.getLong("imported_at",0)).toString() else "não importada"}\nMonitor em execução: ${LauncherRadarService.running}\nGPS recente: ${LauncherRadarService.lastFixAt>0 && SystemClock.elapsedRealtime()-LauncherRadarService.lastFixAt<5000L}\nNão detecta fiscalização móvel em operação.").setPositiveButton("OK",null).show()
+                11->primoProfile()
+                12->categorySwitches()
+                10->dialog().setTitle("Remover base?").setPositiveButton("Remover"){_,_->host.stopService(Intent(host,LauncherRadarService::class.java)); LauncherRadarStore.file(host).delete(); prefs.edit().clear().apply(); hide()}.setNegativeButton("Cancelar",null).show()
+            }
+        }.show()
+    }
+    private fun categorySwitches() {
+        if(LauncherRadarService.running) { toast("Pare o monitor antes de alterar categorias."); return }
+        val keys = LauncherRadarStore.categories
+        val checked = BooleanArray(keys.size) { LauncherRadarStore.categoryEnabled(host, keys[it]) }
+        dialog().setTitle("Categorias com aviso")
+            .setMultiChoiceItems(keys.map { LauncherRadarStore.categoryName(it) }.toTypedArray(), checked) { _, index, enabled -> checked[index] = enabled }
+            .setPositiveButton("Salvar") { _, _ ->
+                val e = prefs.edit()
+                keys.forEachIndexed { index, key -> e.putBoolean("alert_$key", checked[index]) }
+                e.apply()
+                toast("Categorias salvas. Os pontos não foram apagados.")
+            }.setNegativeButton("Cancelar", null).show()
+    }
+    private fun primoProfile() {
+        if(LauncherRadarService.running) { toast("Pare o monitor antes de aplicar o perfil."); return }
+        try {
+            val counts = LauncherRadarStore.load(host).groupingBy { it.type }.eachCount().toSortedMap()
+            if(counts.isEmpty()) { toast("Importe a base primeiro."); return }
+            val summary = counts.entries.joinToString("\n") { (code, count) ->
+                "TYPE $code: ${LauncherRadarStore.categoryName(LauncherRadarStore.primoTypes[code] ?: "generic")} · $count pontos"
+            }
+            dialog().setTitle("Perfil MapaRadar Primo").setMessage(summary + "\n\nAplicar estas associações? Códigos desconhecidos ficam genéricos. O monitor continuará parado.")
+                .setPositiveButton("Aplicar e conferir") { _, _ ->
+                    try {
+                        LauncherRadarStore.applyPrimo(host, counts.keys)
+                        confirmMapping()
+                    } catch(e: Exception) { toast("Falha: ${e.message}") }
+                }.setNegativeButton("Cancelar", null).show()
+        } catch(e: Exception) { toast("Falha: ${e.message}") }
+    }
+    private fun confirmMapping() {
+        dialog().setTitle("Conferência do perfil")
+            .setMessage("Você conferiu as categorias? Confirme para liberar a ativação manual do monitor. Você pode desligar lombadas, pedágios e outras categorias em Categorias com aviso.")
+            .setPositiveButton("Confirmar categorias") { _, _ -> prefs.edit().putBoolean("mapping_confirmed", true).apply() }
+            .setNegativeButton("Conferir depois", null).show()
+    }
+    private fun previewMenu() {
+        val keys=LauncherRadarStore.categories
+        dialog().setTitle("Prévia — não são alertas reais").setItems(keys.map{LauncherRadarStore.categoryName(it)}.toTypedArray()){_,i->
+            previewCategory=keys[i]
+            dialog().setTitle("Escolher estágio de demonstração").setItems(arrayOf("1.000 m: um bipe", "150 m: três bipes")){_,stage->
+                demo=true
+                showEvent(LauncherRadarEvent(System.currentTimeMillis(),LauncherRadarPoint(-1,0.0,0.0,0,if(keys[i] in setOf("fixed","combined","mobile"))60 else 0,0,0),if(stage==0)1000 else 150,stage==1,true))
+                LauncherRadarAudio.play(host,stage==1,true)
+            }.show()
+        }.show()
+    }
+    private fun number(title:String,value:Int,min:Int,max:Int,done:(Int)->Unit) {
+        val edit=LauncherDialogs.input(host, night()).apply{inputType=InputType.TYPE_CLASS_NUMBER;setText(value.toString());selectAll()}
+        val d=dialog().setTitle(title).setView(edit).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null).create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val v=edit.text.toString().toIntOrNull()
+            if(v==null || v !in min..max)edit.error="Use $min a $max" else{done(v);d.dismiss()}
+        }};d.show()
+    }
+    private fun distanceDialog() {
+        dialog().setTitle("Distâncias").setItems(arrayOf("Primeiro aviso: ${prefs.getInt("far_m",1000)} m", "Aviso triplo: ${prefs.getInt("near_m",150)} m", "Restaurar 1.000 / 150 m")){_,i->
+            when(i){
+                0->number("Primeiro aviso (m)",prefs.getInt("far_m",1000),prefs.getInt("near_m",150)+50,3000){prefs.edit().putInt("far_m",it).apply()}
+                1->number("Aviso triplo (m)",prefs.getInt("near_m",150),30,prefs.getInt("far_m",1000)-50){prefs.edit().putInt("near_m",it).apply()}
+                2->prefs.edit().putInt("far_m",1000).putInt("near_m",150).apply()
+            }
+        }.show()
+    }
+    private fun mapCategories() {
+        if(LauncherRadarService.running){toast("Pare o monitor antes de conferir os códigos.");return}
+        try {
+            val types=LauncherRadarStore.load(host).groupingBy{it.type}.eachCount().toSortedMap()
+            if(types.isEmpty()){toast("Importe uma base primeiro.");return}
+            val codes=types.keys.toList()
+            dialog().setTitle("Não presumir o significado de TYPE").setItems(codes.map{"TYPE $it · ${types[it]} pontos · ${LauncherRadarStore.categoryName(LauncherRadarStore.category(host,it))}"}.toTypedArray()){_,i->
+                val code=codes[i]
+                dialog().setTitle("Classificar TYPE $code").setItems(LauncherRadarStore.categories.map{LauncherRadarStore.categoryName(it)}.toTypedArray()){_,k->prefs.edit().putString("profile","custom").putString("category_$code",LauncherRadarStore.categories[k]).putBoolean("mapping_confirmed",false).apply()}.show()
+            }.show()
+        }catch(e:Exception){toast("Falha: ${e.message}")}
+    }
+    private fun pickFile() {
+        if(LauncherRadarService.running){toast("Pare o monitor antes de importar.");return}
+        try{host.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},760)}catch(_:Exception){toast("Seletor indisponível")}
+    }
+    fun onResult(request:Int,result:Int,data:Intent?):Boolean {
+        if(request!=760)return false
+        if(result!=Activity.RESULT_OK)return true
+        val uri=data?.data?:return true
+        if(importing){toast("Importação em andamento");return true}
+        importing=true
+        Thread {
+            try {
+                val bytes=host.contentResolver.openInputStream(uri)?.use{input->
+                    val buffer=ByteArray(8192);val out=java.io.ByteArrayOutputStream()
+                    while(true){val n=input.read(buffer);if(n<0)break;require(out.size()+n<=12*1024*1024){"Limite de 12 MB"};out.write(buffer,0,n)};out.toByteArray()
+                }?:error("Arquivo indisponível")
+                val parsed=LauncherRadarStore.parse(String(bytes,Charsets.UTF_8))
+                host.runOnUiThread {
+                    importing=false
+                    if(!host.isFinishing && !host.isDestroyed) dialog().setTitle("Confirmar importação?")
+                        .setMessage("${parsed.points.size} pontos válidos\n${parsed.ignored} linhas inválidas ou duplicadas ignoradas\nTYPE encontrados: ${parsed.types}\nVocê precisará conferir as categorias antes de ativar. Não inclui radar móvel em tempo real.")
+                        .setPositiveButton("Importar"){_,_->try{LauncherRadarStore.save(host,parsed);toast("Base salva. Escolha o perfil ou classifique os códigos TYPE.");offerProfile()}catch(e:Exception){toast("Falha: ${e.message}")}}
+                        .setNegativeButton("Cancelar",null).show()
+                }
+            }catch(e:Exception){host.runOnUiThread{importing=false;if(!host.isFinishing)toast("Não importado: ${e.message}")}}
+        }.start()
+        return true
+    }
+    private fun offerProfile() {
+        dialog().setTitle("Formato da exportação")
+            .setMessage("Você exportou este TXT como MapaRadar Primo?")
+            .setPositiveButton("Sim, Primo") { _, _ -> primoProfile() }
+            .setNegativeButton("Classificar manualmente") { _, _ -> mapCategories() }.show()
+    }
+    private fun start() {
+        if(!LauncherRadarStore.file(host).isFile || !prefs.getBoolean("mapping_confirmed",false)){toast("Importe a base e confirme os códigos TYPE antes de ativar.");return}
+        if(host.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){host.requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),761);toast("Conceda GPS preciso e toque em Ativar novamente.");return}
+        if(Build.VERSION.SDK_INT>=33 && host.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED && !prefs.getBoolean("notified",false)){
+            prefs.edit().putBoolean("notified",true).apply();host.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),762);toast("Confira a notificação e toque em Ativar novamente.");return
+        }
+        val issue=LauncherForeground.preflight(host)
+        if(issue!=null){toast(issue);return}
+        try{prefs.edit().putBoolean("enabled",true).apply();val i=Intent(host,LauncherRadarService::class.java);if(Build.VERSION.SDK_INT>=26)host.startForegroundService(i)else host.startService(i)}catch(e:Exception){toast("Falha ao ativar: ${e.message}")}
+    }
+}
