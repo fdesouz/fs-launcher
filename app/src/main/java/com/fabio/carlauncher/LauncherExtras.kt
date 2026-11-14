@@ -25,6 +25,8 @@ class LauncherExtras(private val host: Activity, private val root: FrameLayout, 
     private var validAt = 0L
     private var lastSpeed = -1f
     private var alerted = false
+    private var lastAlertLimit = -1
+    private var lastAlertMode = ""
     private val wallpaper = File(host.filesDir, "launcher-wallpaper.jpg")
     private val image = ImageView(host)
     private val shade = View(host)
@@ -45,17 +47,29 @@ class LauncherExtras(private val host: Activity, private val root: FrameLayout, 
         } else { image.visibility = View.GONE; shade.visibility = View.GONE }
     }
     fun interaction() { interactionAt = SystemClock.elapsedRealtime(); hidePark() }
-    fun pause() { hidePark(); stationaryAt = 0L; validAt = 0L; lastSpeed = -1f }
+    fun pause() {
+        hidePark(); stationaryAt = 0L; validAt = 0L; lastSpeed = -1f
+        alerted = false; lastAlertLimit = -1; lastAlertMode = ""
+    }
     fun sample(speed: Float, fresh: Boolean) {
         val now = SystemClock.elapsedRealtime()
-        if (!fresh || speed < 0f) { validAt = 0L; lastSpeed = -1f; stationaryAt = 0L; alerted = false; hidePark(); return }
+        if (!fresh || !speed.isFinite() || speed < 0f) {
+            validAt = 0L; lastSpeed = -1f; stationaryAt = 0L
+            alerted = false; lastAlertLimit = -1; lastAlertMode = ""
+            hidePark(); return
+        }
         lastSpeed = speed; validAt = now
         if (speed >= 4f) { stationaryAt = 0L; hidePark() }
         else if (stationaryAt == 0L) stationaryAt = now
-        val limit = prefs.getInt("speed_limit", 110)
-        if (!prefs.getBoolean("speed_alert", false)) alerted = false
+        val limit = LauncherSpeedSettings.limit(host)
+        val mode = LauncherSpeedSettings.mode(host)
+        val changed = limit != lastAlertLimit || mode != lastAlertMode
+        if (limit !in 20..250) alerted = false
+        else if (changed) alerted = speed > limit
         else if (speed > limit) alerted = true
-        else if (speed < limit - 3) alerted = false
+        else if (speed <= limit - 3) alerted = false
+        lastAlertLimit = limit
+        lastAlertMode = mode
     }
     fun speedColor(normal: Int): Int = if (alerted && validAt > 0L) Color.parseColor("#FFB74D") else normal
     fun parkingTick(visibleHome: Boolean) {
@@ -92,17 +106,51 @@ class LauncherExtras(private val host: Activity, private val root: FrameLayout, 
             else { apply(value); d.dismiss() }
         } }; d.show()
     }
+    private fun speedSettings() {
+        val mode = LauncherSpeedSettings.mode(host)
+        dialog().setTitle("Limite da via")
+            .setMessage("Automático mantém o limite do último radar válido. Manual usa o valor definido aqui ou na plaquinha. Não é reconhecimento contínuo da sinalização.")
+            .setSingleChoiceItems(arrayOf("Automático — último radar", "Manual — definir limite"), if (mode == "auto") 0 else 1) { d, which ->
+                d.dismiss()
+                if (which == 0) {
+                    LauncherSpeedSettings.setMode(host, "auto")
+                    refreshSpeedAlert()
+                } else manualSpeedSettings()
+            }.setNegativeButton("Cancelar", null).show()
+    }
+    private fun manualSpeedSettings() {
+        val edit = LauncherDialogs.input(host, night).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine()
+            setText(LauncherSpeedSettings.manualLimit(host).toString())
+            selectAll()
+        }
+        val d = dialog().setTitle("Limite manual")
+            .setMessage("Use 0 para ficar sem limite e sem aviso de excesso no modo manual. Os alertas de radar continuam independentes.")
+            .setView(edit).setPositiveButton("Salvar", null).setNegativeButton("Cancelar", null).create()
+        d.setOnShowListener {
+            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = edit.text.toString().toIntOrNull()
+                if (value == null || (value != 0 && value !in 20..250)) edit.error = "Use 0 ou 20 a 250"
+                else {
+                    LauncherSpeedSettings.setManual(host, value)
+                    LauncherSpeedSettings.setMode(host, "manual")
+                    refreshSpeedAlert()
+                    d.dismiss()
+                }
+            }
+        }
+        d.show()
+    }
+    private fun refreshSpeedAlert() {
+        sample(lastSpeed, validAt > 0L && SystemClock.elapsedRealtime() - validAt <= 5000L)
+    }
     fun showSettings() {
         val options = arrayOf("Viagem GPS / consumo", "Alerta de velocidade", "Consumo de referência (km/l)", "Preço do combustível (R$/l)", "Média do computador de bordo (km/l)", "Papel de parede", "Modo estacionado")
         dialog().setTitle("Viagem e personalização").setItems(options) { _, i ->
             when (i) {
                 0 -> showTrip()
-                1 -> dialog().setTitle("Alerta de velocidade").setItems(arrayOf("Ativar / configurar limite", "Desativar")) { _, choice ->
-                    if (choice == 1) prefs.edit().putBoolean("speed_alert", false).apply()
-                    else askNumber("Limite em km/h", prefs.getInt("speed_limit", 110).toString(), 20.0, 250.0) {
-                        prefs.edit().putBoolean("speed_alert", true).putInt("speed_limit", it.toInt()).apply()
-                    }
-                }.show()
+                1 -> speedSettings()
                 2 -> askNumber("Referência em km/l (não é medição)", prefs.getFloat("reference_kml", 10f).toString(), 1.0, 50.0) { prefs.edit().putFloat("reference_kml", it.toFloat()).apply() }
                 3 -> askNumber("Preço por litro", prefs.getFloat("fuel_price", 0f).toString(), 0.0, 50.0) { prefs.edit().putFloat("fuel_price", it.toFloat()).apply() }
                 4 -> askNumber("Média do carro: informe manualmente", prefs.getFloat("board_kml", 0f).toString(), 0.0, 50.0) { prefs.edit().putFloat("board_kml", it.toFloat()).apply() }
