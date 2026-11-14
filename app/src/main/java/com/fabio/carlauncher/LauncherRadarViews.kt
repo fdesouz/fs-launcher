@@ -28,6 +28,7 @@ class LauncherSpeedBadge(context: Context) : TextView(context) {
     }
 }
 
+// Keep the limit parameter for compatibility; the alert text displays the limit.
 class LauncherRadarIcon(private val category: String, private val limit: Int) : Drawable() {
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
     private fun line(c: Canvas,x:Float,y:Float,a:Float,b:Float)=c.drawLine(x,y,a,b,p)
@@ -43,15 +44,18 @@ class LauncherRadarIcon(private val category: String, private val limit: Int) : 
         p.strokeWidth=4f; p.strokeCap=Paint.Cap.ROUND; p.color=Color.parseColor("#111827")
         when(category) {
             "fixed", "combined", "mobile" -> {
-                if(limit>0) {
-                    p.style=Paint.Style.FILL; p.typeface=Typeface.create("sans-serif",Typeface.BOLD)
-                    p.textSize=if(limit>=100) 30f else 36f; p.textAlign=Paint.Align.CENTER
-                    c.drawText(limit.toString(),50f,60f,p)
-                } else {
-                    c.drawRoundRect(25f,35f,75f,67f,5f,5f,p); c.drawCircle(50f,51f,10f,p)
+                p.style=Paint.Style.STROKE
+                c.drawRoundRect(25f,35f,75f,67f,5f,5f,p)
+                c.drawCircle(50f,51f,10f,p)
+                if(category=="fixed") { line(c,50f,69f,50f,82f) }
+                if(category=="mobile") { line(c,35f,70f,28f,80f); line(c,65f,70f,72f,80f) }
+                if(category=="combined") {
+                    p.style=Paint.Style.FILL
+                    for(i in 0..2) {
+                        p.color=intArrayOf(Color.RED,Color.YELLOW,Color.GREEN)[i]
+                        c.drawCircle(38f+i*12f,78f,4f,p)
+                    }
                 }
-                if(category=="mobile") { p.style=Paint.Style.STROKE; line(c,35f,75f,28f,83f); line(c,65f,75f,72f,83f) }
-                if(category=="combined") { p.style=Paint.Style.FILL; p.color=Color.parseColor("#EF4444"); c.drawCircle(50f,77f,4f,p) }
             }
             "light" -> {
                 p.style=Paint.Style.FILL; c.drawRoundRect(36f,20f,64f,80f,6f,6f,p)
