@@ -2018,33 +2018,39 @@ class SpeedPlateView(context: Context) : TextView(context) {
         plate.color = Color.parseColor("#D32F2F")
         canvas.drawCircle(width / 2f, height / 2f, radius, plate)
 
-        val badgeRadius = radius * 0.42f
-        val cx = width / 2f - radius * 0.72f
-        val cy = height / 2f - radius * 0.72f
-        badge.style = Paint.Style.FILL
-        badge.color = Color.WHITE
-        canvas.drawCircle(cx, cy, badgeRadius, badge)
-        badge.style = Paint.Style.STROKE
-        badge.strokeWidth = 2.6f * d
-        badge.color = when {
-            limit !in 20..250 -> Color.parseColor("#94A3B8")
-            limitMode == "auto" -> Color.parseColor("#E8A317")
-            else -> Color.parseColor("#2F7BD6")
-        }
-        canvas.drawCircle(cx, cy, badgeRadius, badge)
-        if (limit in 20..250) {
+        val badgeStroke = 2f * d
+        val inset = badgeStroke / 2f + 1f * d
+        val badgeSize = minOf(radius * 0.72f, minOf(width, height).toFloat() - 2f * inset).coerceAtLeast(0f)
+        if (badgeSize > 0f) {
+            val bounds = RectF(inset, inset, inset + badgeSize, inset + badgeSize)
+            val corner = minOf(4f * d, badgeSize * 0.15f)
             badge.style = Paint.Style.FILL
-            badge.color = Color.parseColor("#111827")
+            badge.color = Color.WHITE
+            canvas.drawRoundRect(bounds, corner, corner, badge)
+            badge.style = Paint.Style.STROKE
+            badge.strokeWidth = badgeStroke
+            badge.color = when {
+                limit !in 20..250 -> Color.parseColor("#94A3B8")
+                limitMode == "auto" -> Color.parseColor("#E8A317")
+                else -> Color.parseColor("#2F7BD6")
+            }
+            canvas.drawRoundRect(bounds, corner, corner, badge)
+            val hasLimit = limit in 20..250
+            val label = if (hasLimit) limit.toString() else "—"
+            badge.style = Paint.Style.FILL
+            badge.color = Color.parseColor(if (hasLimit) "#111827" else "#64748B")
             badge.typeface = Typeface.create("sans-serif", Typeface.BOLD)
             badge.textAlign = Paint.Align.CENTER
-            badge.textSize = if (limit >= 100) badgeRadius * 0.82f else badgeRadius * 0.98f
-            canvas.drawText(limit.toString(), cx, cy + badge.textSize * 0.35f, badge)
-        } else {
-            badge.style = Paint.Style.FILL
-            badge.color = Color.parseColor("#64748B")
-            badge.textAlign = Paint.Align.CENTER
-            badge.textSize = badgeRadius * 0.9f
-            canvas.drawText("--", cx, cy + badge.textSize * 0.35f, badge)
+            badge.textSize = badgeSize * 0.48f
+            val available = (badgeSize - 2f * (badgeStroke + 2f * d)).coerceAtLeast(0f)
+            val textWidth = badge.measureText(label)
+            if (textWidth > available && textWidth > 0f) badge.textSize *= available / textWidth
+            val metrics = badge.fontMetrics
+            val textHeight = metrics.descent - metrics.ascent
+            if (textHeight > available && textHeight > 0f) badge.textSize *= available / textHeight
+            val fittedMetrics = badge.fontMetrics
+            val baseline = bounds.centerY() - (fittedMetrics.ascent + fittedMetrics.descent) / 2f
+            canvas.drawText(label, bounds.centerX(), baseline, badge)
         }
         super.onDraw(canvas)
     }
