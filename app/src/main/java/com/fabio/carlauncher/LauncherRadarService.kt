@@ -16,40 +16,113 @@ object LauncherRadarAudio {
     private var pool: SoundPool? = null
     private var oneId = 0
     private var threeId = 0
-    private var loaded = false
-    private var generation = 0
+    private val ready = mutableSetOf<Int>()
+    private val failed = mutableSetOf<Int>()
+    private var streamId = 0
+    private data class Request(val context: Context, val triple: Boolean, val test: Boolean)
+    private var pending: Request? = null
+    private var timeout: Runnable? = null
 
-    private fun ensure(context: Context) {
-        if (loaded) return
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        pool = SoundPool.Builder().setMaxStreams(1).setAudioAttributes(attrs).build()
-        oneId = pool?.load(context, R.raw.radar_beep_1, 1) ?: 0
-        threeId = pool?.load(context, R.raw.radar_beep_3, 1) ?: 0
-        loaded = true
+    private fun log(context: Context, message: String) {
+        LauncherErrorLog.record(context, "Audio dos radares", IllegalStateException(message))
+    }
+
+    private fun clearPending() {
+        timeout?.let { h.removeCallbacks(it) }
+        timeout = null
+        pending = null
+    }
+
+    private fun stopNow() {
+        clearPending()
+        if (streamId != 0) {
+            try { pool?.stop(streamId) } catch (_: Exception) { }
+        }
+        streamId = 0
+    }
+
+    private fun ensure(context: Context): Boolean {
+        if (pool != null) return true
+        return try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val created = SoundPool.Builder().setMaxStreams(1).setAudioAttributes(attrs).build()
+            pool = created
+            ready.clear(); failed.clear()
+            created.setOnLoadCompleteListener { source, id, status ->
+                h.post {
+                    if (pool === source) {
+                        if (status == 0) ready.add(id)
+                        else {
+                            failed.add(id)
+                            log(context, "Falha ao carregar WAV: sample=$id, status=$status")
+                        }
+                        playPending()
+                    }
+                }
+            }
+            oneId = created.load(context, R.raw.radar_beep_1, 1)
+            threeId = created.load(context, R.raw.radar_beep_3, 1)
+            check(oneId != 0 && threeId != 0) { "SoundPool nao aceitou os arquivos WAV" }
+            true
+        } catch (e: Exception) {
+            try { pool?.release() } catch (_: Exception) { }
+            pool = null; oneId = 0; threeId = 0
+            ready.clear(); failed.clear()
+            LauncherErrorLog.record(context, "Inicializacao do audio dos radares", e)
+            false
+        }
+    }
+
+    private fun playPending() {
+        val request = pending ?: return
+        val id = if (request.triple) threeId else oneId
+        if (id in failed) { clearPending(); return }
+        if (id !in ready) return
+        clearPending()
+        val p = LauncherRadarStore.prefs(request.context)
+        if (!request.test && !p.getBoolean("sound", true)) return
+        val volume = p.getInt("volume", 60).coerceIn(10, 100) / 100f
+        try {
+            val stream = pool?.play(id, volume, volume, 1, 0, 1f) ?: 0
+            streamId = stream
+            if (stream == 0) log(request.context, "SoundPool recusou a reproducao: sample=$id")
+        } catch (e: Exception) {
+            LauncherErrorLog.record(request.context, "Reproducao do bipe", e)
+        }
     }
 
     fun stop() {
-        generation++
-        try { pool?.autoPause() } catch (_: Exception) { }
+        if (Looper.myLooper() == Looper.getMainLooper()) stopNow()
+        else h.post { stopNow() }
     }
 
     fun play(context: Context, triple: Boolean, test: Boolean = false) {
-        val p = LauncherRadarStore.prefs(context)
-        if (!test && !p.getBoolean("sound", true)) return
-        ensure(context)
-        stop()
-        val token = generation
-        val volume = p.getInt("volume", 60).coerceIn(10, 100) / 100f
-        h.postDelayed({
-            if (token != generation) return@postDelayed
-            try {
-                val id = if (triple) threeId else oneId
-                if (id != 0) pool?.play(id, volume, volume, 1, 0, 1f)
-            } catch (_: Exception) { }
-        }, 60L)
+        val app = context.applicationContext
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            h.post { play(app, triple, test) }
+            return
+        }
+        val p = LauncherRadarStore.prefs(app)
+        if (!test && !p.getBoolean("sound", true)) { stopNow(); return }
+        stopNow()
+        if (!ensure(app)) return
+        val request = Request(app, triple, test)
+        pending = request
+        val expiration = Runnable {
+            if (pending === request) {
+                clearPending()
+                log(app, "Tempo esgotado ao carregar bipe; aviso sonoro cancelado")
+                try { pool?.release() } catch (_: Exception) { }
+                pool = null; oneId = 0; threeId = 0
+                ready.clear(); failed.clear()
+            }
+        }
+        timeout = expiration
+        h.postDelayed(expiration, 3000L)
+        playPending()
     }
 }
 
