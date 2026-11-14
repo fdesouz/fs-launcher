@@ -14,13 +14,26 @@ android {
         minSdk = 26
         // A central é Android 10 (API 29). Target 29 evita as restrições de visibilidade de pacotes do Android 11+.
         targetSdk = 29
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
+    }
+
+    signingConfigs {
+        create("fixedRelease") {
+            storeFile = rootProject.file(
+                providers.environmentVariable("FS_KEYSTORE_PATH").orNull
+                    ?: "keystore/fs-launcher.jks"
+            )
+            storePassword = providers.environmentVariable("FS_STORE_PASSWORD").orNull
+            keyAlias = providers.environmentVariable("FS_KEY_ALIAS").orNull
+            keyPassword = providers.environmentVariable("FS_KEY_PASSWORD").orNull
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fixedRelease")
         }
     }
 
