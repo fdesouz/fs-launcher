@@ -14,8 +14,8 @@ android {
         minSdk = 26
         // A central é Android 10 (API 29). Target 29 evita as restrições de visibilidade de pacotes do Android 11+.
         targetSdk = 29
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
     }
 
     signingConfigs {
