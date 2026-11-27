@@ -133,27 +133,29 @@ internal fun MainActivity.buildInfoBar(): View {
     weatherIcon.night = isNight
     left.addView(weatherIcon, LinearLayout.LayoutParams(dp(44), dp(44)))
 
+    // Textos do clima alinhados pela borda direita, para terminarem na mesma linha.
     val info = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(6), 0, 0, 0)
     }
     val line1 = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.BOTTOM
+        gravity = Gravity.BOTTOM or Gravity.END
     }
     tvTemp = label("--°", 28f, colText, light = true)
     tvCond = label("", 11f, colMuted).apply { maxLines = 1; maxWidth = dp(68); ellipsize = TextUtils.TruncateAt.END; setPadding(dp(6), 0, 0, dp(4)) }
     line1.addView(tvTemp)
     line1.addView(tvCond)
-    tvCity = label("", 12f, colMuted)
-    info.addView(line1, LinearLayout.LayoutParams(-2, -2))
-    info.addView(tvCity, LinearLayout.LayoutParams(-2, -2))
+    tvCity = label("", 12f, colMuted).apply { gravity = Gravity.END }
+    info.addView(line1, LinearLayout.LayoutParams(-1, -2))
+    info.addView(tvCity, LinearLayout.LayoutParams(-1, -2))
     tvWeatherRisk = label("Chuva — · UV —", 11f, colMuted).apply {
         setSingleLine(true)
         maxWidth = dp(118)
         ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.END
     }
-    info.addView(tvWeatherRisk, LinearLayout.LayoutParams(-2, -2))
+    info.addView(tvWeatherRisk, LinearLayout.LayoutParams(-1, -2))
     left.addView(info)
 
     val right = LinearLayout(this).apply {
@@ -285,6 +287,16 @@ internal fun MainActivity.buildInfoBar(): View {
     return bar
 }
 
+/** Alinha os ícones de tema e engrenagem (canto superior direito) com a borda direita dos cartões. */
+internal fun MainActivity.alignFloatingMenu() {
+    val params = floatingMenu.layoutParams as? FrameLayout.LayoutParams ?: return
+    val target = dp(0)
+    if (params.rightMargin != target) {
+        params.rightMargin = target
+        floatingMenu.layoutParams = params
+    }
+}
+
 // ------------------------------------------------------------------ tempo
 
 internal fun MainActivity.maybeFetchWeather() {
@@ -321,6 +333,7 @@ internal fun MainActivity.requestWeather(lat: Double, lon: Double): Weather? = L
 internal fun MainActivity.weatherKind(code: Int): Int = LauncherWeather.kind(code)
 
 internal fun MainActivity.updateWeatherViews() {
+    alignFloatingMenu()
     val w = weather
     if (w == null) {
         tvWeatherRisk.text = "Chuva — · UV —"
