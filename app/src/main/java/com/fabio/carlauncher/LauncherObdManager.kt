@@ -48,6 +48,8 @@ class LauncherObdManager(private val context: Context) {
     var lastError: String? = null
         private set
 
+    private val debugLines = ArrayDeque<String>()
+
     private var workerThread: Thread? = null
     @Volatile
     private var isRunning = false
@@ -70,6 +72,15 @@ class LauncherObdManager(private val context: Context) {
             adapter.bondedDevices?.toList() ?: emptyList()
         } catch (_: SecurityException) {
             emptyList()
+        }
+    }
+
+    fun debugSnapshot(): String = synchronized(debugLines) { debugLines.joinToString("\n") }
+
+    private fun debug(line: String) {
+        synchronized(debugLines) {
+            debugLines.addLast(line.take(90))
+            while (debugLines.size > 14) debugLines.removeFirst()
         }
     }
 
@@ -120,9 +131,11 @@ class LauncherObdManager(private val context: Context) {
                 s = factory()
                 socket = s
                 s.connect()
+                debug("socket $name: ok")
                 return s
             } catch (e: Exception) {
                 lastException = e
+                debug("socket $name: ${e.javaClass.simpleName}")
                 failures.append(name).append(": ").append(e.javaClass.simpleName)
                     .append(" - ").append(e.message).append('\n')
                 try { s?.close() } catch (_: Exception) {}
@@ -143,25 +156,26 @@ class LauncherObdManager(private val context: Context) {
 
         while (isRunning) {
             updateState(ConnectionState.CONNECTING)
-            var inStream: InputStream? = null
-            var outStream: OutputStream? = null
 
             try {
                 val device = adapter.getRemoteDevice(deviceAddress)
                 val sock = connectSocket(device, adapter)
 
-                inStream = sock.inputStream
-                outStream = sock.outputStream
+                val inStream = sock.inputStream
+                val outStream = sock.outputStream
                 lastError = null
                 updateState(ConnectionState.CONNECTED)
 
-                sendAndReceive(outStream, inStream, "AT Z")
-                SystemClock.sleep(500)
-                sendAndReceive(outStream, inStream, "AT E0")
-                sendAndReceive(outStream, inStream, "AT L0")
-                sendAndReceive(outStream, inStream, "AT SP 6")
+                sendAndReceive(outStream, inStream, "ATZ", 3500L)
+                SystemClock.sleep(300)
+                for (c in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0")) {
+                    sendAndReceive(outStream, inStream, c)
+                }
+                sendAndReceive(outStream, inStream, "0100", 9000L)
+                sendAndReceive(outStream, inStream, "ATDPN")
 
                 var lastTcmPollAt = 0L
+                var emptyCycles = 0
 
                 while (isRunning && sock.isConnected) {
                     var spd = latestData.speedKmh
@@ -170,32 +184,29 @@ class LauncherObdManager(private val context: Context) {
                     var voltVal = latestData.batteryVoltage
                     var cvtTemp = latestData.cvtFluidTempC
                     var cvtDeg = latestData.cvtDegradation
+                    var gotEcu = false
 
-                    sendAndReceive(outStream, inStream, "AT SH 7E0")
+                    parseSpeed(sendAndReceive(outStream, inStream, "010D"))?.let { spd = it; gotEcu = true }
+                    parseRpm(sendAndReceive(outStream, inStream, "010C"))?.let { rpmVal = it; gotEcu = true }
+                    parseVoltage(sendAndReceive(outStream, inStream, "ATRV"))?.let { voltVal = it }
+                    parseCoolant(sendAndReceive(outStream, inStream, "0105"))?.let { tempVal = it; gotEcu = true }
 
-                    val rawSpeed = sendAndReceive(outStream, inStream, "010D")
-                    parseSpeed(rawSpeed)?.let { spd = it }
-
-                    val rawRpm = sendAndReceive(outStream, inStream, "010C")
-                    parseRpm(rawRpm)?.let { rpmVal = it }
-
-                    val rawVolt = sendAndReceive(outStream, inStream, "AT RV")
-                    parseVoltage(rawVolt)?.let { voltVal = it }
-
-                    val rawCoolant = sendAndReceive(outStream, inStream, "0105")
-                    parseCoolant(rawCoolant)?.let { tempVal = it }
+                    if (gotEcu) {
+                        emptyCycles = 0
+                        lastError = null
+                    } else {
+                        emptyCycles++
+                        if (emptyCycles >= 3) lastError = "sem resposta da ECU"
+                    }
 
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastTcmPollAt > 3000L) {
                         lastTcmPollAt = now
-                        sendAndReceive(outStream, inStream, "AT SH 7E1")
+                        sendAndReceive(outStream, inStream, "ATSH7E1")
                         sendAndReceive(outStream, inStream, "10C0")
-
-                        val rawTcm2101 = sendAndReceive(outStream, inStream, "2101")
-                        parseCvtTempJf011e(rawTcm2101)?.let { cvtTemp = it }
-
-                        val rawTcm2110 = sendAndReceive(outStream, inStream, "2110")
-                        parseCvtDegradation(rawTcm2110)?.let { cvtDeg = it }
+                        parseCvtTempJf011e(sendAndReceive(outStream, inStream, "2101"))?.let { cvtTemp = it }
+                        parseCvtDegradation(sendAndReceive(outStream, inStream, "2110"))?.let { cvtDeg = it }
+                        sendAndReceive(outStream, inStream, "ATSH7DF")
                     }
 
                     val newData = TelemetryData(
@@ -232,27 +243,39 @@ class LauncherObdManager(private val context: Context) {
         updateState(ConnectionState.DISCONNECTED)
     }
 
-    private fun sendAndReceive(out: OutputStream, inStream: InputStream, cmd: String): String {
+    private fun sendAndReceive(
+        out: OutputStream,
+        inStream: InputStream,
+        cmd: String,
+        timeoutMs: Long = 2000L
+    ): String {
+        try {
+            val trash = ByteArray(256)
+            while (inStream.available() > 0) inStream.read(trash)
+        } catch (_: IOException) {
+        }
+
         out.write((cmd + "\r").toByteArray(Charsets.US_ASCII))
         out.flush()
 
         val sb = StringBuilder()
-        val buffer = ByteArray(128)
+        val buffer = ByteArray(256)
         val start = SystemClock.elapsedRealtime()
 
-        while (SystemClock.elapsedRealtime() - start < 1200) {
+        while (SystemClock.elapsedRealtime() - start < timeoutMs) {
             if (inStream.available() > 0) {
                 val read = inStream.read(buffer)
                 if (read > 0) {
-                    val str = String(buffer, 0, read, Charsets.US_ASCII)
-                    sb.append(str)
-                    if (str.contains(">")) break
+                    sb.append(String(buffer, 0, read, Charsets.US_ASCII))
+                    if (sb.indexOf(">") >= 0) break
                 }
             } else {
                 SystemClock.sleep(15)
             }
         }
-        return sb.toString()
+        val text = sb.toString()
+        debug("$cmd -> " + text.replace("\r", " ").replace("\n", " ").replace(">", "").trim())
+        return text
     }
 
     private fun cleanResponse(response: String): String {

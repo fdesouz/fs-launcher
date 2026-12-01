@@ -32,6 +32,7 @@ class LauncherTelemetryUi(
     private var tvCvtTempVal: TextView? = null
     private var tvCvtDegVal: TextView? = null
     private var tvStatus: TextView? = null
+    private var tvDebug: TextView? = null
 
     private fun dp(v: Int): Int = (v * host.resources.displayMetrics.density + 0.5f).toInt()
 
@@ -130,6 +131,14 @@ class LauncherTelemetryUi(
         row2.addView(cardCvtDeg.first, LinearLayout.LayoutParams(0, dp(115), 1f))
         content.addView(row2, LinearLayout.LayoutParams(-1, -2))
 
+        tvDebug = TextView(host).apply {
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(mutedColor)
+            setPadding(dp(4), dp(12), dp(4), 0)
+        }
+        content.addView(tvDebug, LinearLayout.LayoutParams(-1, -2))
+
         scroll.addView(content, ViewGroup.LayoutParams(-1, -1))
         panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -150,6 +159,7 @@ class LauncherTelemetryUi(
             tvCvtTempVal = null
             tvCvtDegVal = null
             tvStatus = null
+            tvDebug = null
         }
     }
 
@@ -159,11 +169,13 @@ class LauncherTelemetryUi(
 
         mainHandler.post {
             tvStatus?.text = when (mgr.state) {
-                LauncherObdManager.ConnectionState.CONNECTED -> "OBD2 Conectado"
+                LauncherObdManager.ConnectionState.CONNECTED ->
+                    if (mgr.lastError != null) "OBD2 Conectado, ${mgr.lastError}" else "OBD2 Conectado"
                 LauncherObdManager.ConnectionState.CONNECTING -> "OBD2 Conectando..."
                 LauncherObdManager.ConnectionState.ERROR -> "OBD2 Erro: ${mgr.lastError ?: "leitura"}"
                 else -> "OBD2 Desconectado"
             }
+            tvDebug?.text = mgr.debugSnapshot()
 
             if (data.speedKmh >= 0) {
                 tvSpeedVal?.text = data.speedKmh.toString()
