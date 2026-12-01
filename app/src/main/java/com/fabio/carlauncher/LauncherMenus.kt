@@ -152,6 +152,7 @@ internal fun MainActivity.showBackupMenu() {
 internal fun MainActivity.showSystemMenu() {
     val entries = listOf<Pair<String, () -> Unit>>(
         "Diagnóstico da central" to { showDiagnostics() },
+        "Telemetria CVT (JF011E)" to { telemetryUi.show() },
         "Registro de erros" to { showErrorLog() },
         "Definir como launcher padrão" to { openDefaultHomeSettings() },
         "Abrir todos os apps" to { showDrawer() },
@@ -269,7 +270,7 @@ internal fun MainActivity.openAppDetails() {
 
 internal fun MainActivity.openAndroidSettings() {
     try {
-        startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        startActivity(Intent(Settings.ACTION_SETTINGS))
     } catch (e: Exception) {
         Toast.makeText(this, "Não achei as configurações do Android", Toast.LENGTH_SHORT).show()
     }
