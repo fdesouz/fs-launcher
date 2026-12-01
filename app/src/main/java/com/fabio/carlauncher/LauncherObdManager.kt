@@ -8,18 +8,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
 import kotlin.math.pow
 
-/**
- * Gerenciador de conexão com scanner OBD2 Bluetooth (ELM327).
- *
- * Suporta ciclo duplo inteligente:
- * 1. ECU (7E0): Velocidade, RPM, Temperatura da Água e Tensão de Bateria.
- * 2. TCM (7E1 - Jatco JF011E / Renault Fluence): Temperatura do Fluido CVT e Degradação.
- */
 class LauncherObdManager(private val context: Context) {
 
     data class TelemetryData(
@@ -48,6 +42,10 @@ class LauncherObdManager(private val context: Context) {
 
     @Volatile
     var latestData: TelemetryData = TelemetryData()
+        private set
+
+    @Volatile
+    var lastError: String? = null
         private set
 
     private var workerThread: Thread? = null
@@ -103,9 +101,42 @@ class LauncherObdManager(private val context: Context) {
         mainHandler.post { onStateChanged?.invoke(newState) }
     }
 
+    private fun connectSocket(device: BluetoothDevice, adapter: BluetoothAdapter): BluetoothSocket {
+        adapter.cancelDiscovery()
+        val attempts = listOf<Pair<String, () -> BluetoothSocket>>(
+            "padrao" to { device.createRfcommSocketToServiceRecord(sppUuid) },
+            "inseguro" to { device.createInsecureRfcommSocketToServiceRecord(sppUuid) },
+            "canal1" to {
+                device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                    .invoke(device, 1) as BluetoothSocket
+            }
+        )
+        val failures = StringBuilder()
+        var lastException: Exception? = null
+        for ((name, factory) in attempts) {
+            if (!isRunning) break
+            var s: BluetoothSocket? = null
+            try {
+                s = factory()
+                socket = s
+                s.connect()
+                return s
+            } catch (e: Exception) {
+                lastException = e
+                failures.append(name).append(": ").append(e.javaClass.simpleName)
+                    .append(" - ").append(e.message).append('\n')
+                try { s?.close() } catch (_: Exception) {}
+                socket = null
+                SystemClock.sleep(300)
+            }
+        }
+        throw IOException("Todas as tentativas de conexao falharam:\n$failures", lastException)
+    }
+
     private fun runLoop(deviceAddress: String) {
         val adapter = BluetoothAdapter.getDefaultAdapter()
         if (adapter == null) {
+            lastError = "Bluetooth indisponivel"
             updateState(ConnectionState.ERROR)
             return
         }
@@ -117,21 +148,18 @@ class LauncherObdManager(private val context: Context) {
 
             try {
                 val device = adapter.getRemoteDevice(deviceAddress)
-                val sock = device.createRfcommSocketToServiceRecord(sppUuid)
-                socket = sock
-                adapter.cancelDiscovery()
-                sock.connect()
+                val sock = connectSocket(device, adapter)
 
                 inStream = sock.inputStream
                 outStream = sock.outputStream
+                lastError = null
                 updateState(ConnectionState.CONNECTED)
 
-                // Inicialização do ELM327
-                sendAndReceive(outStream, inStream, "AT Z")      // Reset
+                sendAndReceive(outStream, inStream, "AT Z")
                 SystemClock.sleep(500)
-                sendAndReceive(outStream, inStream, "AT E0")     // Echo off
-                sendAndReceive(outStream, inStream, "AT L0")     // Linefeed off
-                sendAndReceive(outStream, inStream, "AT SP 0")   // Detecção automática de protocolo
+                sendAndReceive(outStream, inStream, "AT E0")
+                sendAndReceive(outStream, inStream, "AT L0")
+                sendAndReceive(outStream, inStream, "AT SP 6")
 
                 var lastTcmPollAt = 0L
 
@@ -143,40 +171,29 @@ class LauncherObdManager(private val context: Context) {
                     var cvtTemp = latestData.cvtFluidTempC
                     var cvtDeg = latestData.cvtDegradation
 
-                    // --- 1. CICLO RÁPIDO: MOTOR / ECU (7E0) ---
                     sendAndReceive(outStream, inStream, "AT SH 7E0")
 
-                    // Velocidade (PID 010D)
                     val rawSpeed = sendAndReceive(outStream, inStream, "010D")
                     parseSpeed(rawSpeed)?.let { spd = it }
 
-                    // RPM (PID 010C)
                     val rawRpm = sendAndReceive(outStream, inStream, "010C")
                     parseRpm(rawRpm)?.let { rpmVal = it }
 
-                    // Tensão da Bateria
                     val rawVolt = sendAndReceive(outStream, inStream, "AT RV")
                     parseVoltage(rawVolt)?.let { voltVal = it }
 
-                    // Temperatura da Água (Coolant PID 0105)
                     val rawCoolant = sendAndReceive(outStream, inStream, "0105")
                     parseCoolant(rawCoolant)?.let { tempVal = it }
 
-                    // --- 2. CICLO SECUNDÁRIO: CÂMBIO JF011E / TCM (7E1) ---
-                    // Consulta o câmbio a cada 3 segundos
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastTcmPollAt > 3000L) {
                         lastTcmPollAt = now
                         sendAndReceive(outStream, inStream, "AT SH 7E1")
-
-                        // Inicia sessão de diagnóstico se necessário
                         sendAndReceive(outStream, inStream, "10C0")
 
-                        // PID 2101: Temperatura e Sensores do CVT JF011E
                         val rawTcm2101 = sendAndReceive(outStream, inStream, "2101")
                         parseCvtTempJf011e(rawTcm2101)?.let { cvtTemp = it }
 
-                        // PID 2110: Contador de Degradação do Fluido CVT
                         val rawTcm2110 = sendAndReceive(outStream, inStream, "2110")
                         parseCvtDegradation(rawTcm2110)?.let { cvtDeg = it }
                     }
@@ -196,8 +213,10 @@ class LauncherObdManager(private val context: Context) {
                     SystemClock.sleep(60)
                 }
             } catch (e: Exception) {
-                Log.e("LauncherObd", "Falha na conexão/leitura OBD2", e)
                 if (!isRunning) break
+                Log.e("LauncherObd", "Falha na conexao/leitura OBD2", e)
+                lastError = "${e.javaClass.simpleName}: ${e.message}"
+                LauncherErrorLog.record(context, "OBD2 ($deviceAddress)", e)
                 updateState(ConnectionState.ERROR)
             } finally {
                 try {
@@ -281,15 +300,10 @@ class LauncherObdManager(private val context: Context) {
         return match?.groupValues?.get(1)?.toFloatOrNull()
     }
 
-    /**
-     * Decodifica a temperatura do fluido do câmbio Jatco JF011E (Renault Fluence).
-     * Usa o algoritmo polinomial do sensor NTC da Jatco sobre a contagem AD.
-     */
     private fun parseCvtTempJf011e(raw: String): Int? {
         val clean = cleanResponse(raw)
         val idx = clean.indexOf("6101")
         if (idx >= 0 && clean.length >= idx + 64) {
-            // Byte do AD count (posição AD no frame 2101)
             val byteHex = clean.substring(idx + 58, idx + 60)
             val ad = byteHex.toIntOrNull(16)?.toDouble() ?: return null
             val temp = (0.000000002344 * ad.pow(5.0)) +
@@ -302,9 +316,6 @@ class LauncherObdManager(private val context: Context) {
         return null
     }
 
-    /**
-     * Decodifica o contador de deterioração térmica do fluido CVT Jatco (PID 2110).
-     */
     private fun parseCvtDegradation(raw: String): Int? {
         val clean = cleanResponse(raw)
         val idx = clean.indexOf("6110")

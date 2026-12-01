@@ -16,12 +16,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/**
- * Interface em tela cheia dedicada à Telemetria ao vivo.
- *
- * Exibe dados da ECU (velocidade, RPM, temperatura da água, bateria)
- * e do TCM Jatco JF011E (temperatura do fluido CVT e contador de degradação).
- */
 class LauncherTelemetryUi(
     private val host: Activity,
     private val root: FrameLayout,
@@ -60,7 +54,6 @@ class LauncherTelemetryUi(
             setPadding(dp(20), dp(16), dp(20), dp(16))
         }
 
-        // Barra superior
         val topBar = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -93,17 +86,18 @@ class LauncherTelemetryUi(
             text = "OBD2: Aguardando..."
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(mutedColor)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.END
         }
-        topBar.addView(tvStatus)
+        topBar.addView(tvStatus, LinearLayout.LayoutParams(dp(220), -2))
         panel.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        // Grid com os cards de telemetria
         val scroll = ScrollView(host).apply { isFillViewport = true }
         val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
         }
 
-        // Linha 1: Painel do Motor
         val row1 = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
         }
@@ -120,7 +114,6 @@ class LauncherTelemetryUi(
         row1.addView(cardVolt.first, LinearLayout.LayoutParams(0, dp(115), 1f))
         content.addView(row1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        // Linha 2: Temperatura do Motor e Câmbio CVT
         val row2 = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
         }
@@ -166,9 +159,9 @@ class LauncherTelemetryUi(
 
         mainHandler.post {
             tvStatus?.text = when (mgr.state) {
-                LauncherObdManager.ConnectionState.CONNECTED -> "OBD2 Conectado (Fluence)"
+                LauncherObdManager.ConnectionState.CONNECTED -> "OBD2 Conectado"
                 LauncherObdManager.ConnectionState.CONNECTING -> "OBD2 Conectando..."
-                LauncherObdManager.ConnectionState.ERROR -> "OBD2 Erro de leitura"
+                LauncherObdManager.ConnectionState.ERROR -> "OBD2 Erro: ${mgr.lastError ?: "leitura"}"
                 else -> "OBD2 Desconectado"
             }
 
@@ -178,21 +171,20 @@ class LauncherTelemetryUi(
             if (data.rpm >= 0) {
                 tvRpmVal?.text = data.rpm.toString()
             }
-            if (data.coolantTempC > -40) {
+            if (data.coolantTempC >= 0) {
                 tvCoolantVal?.text = "${data.coolantTempC}°"
             }
             if (data.batteryVoltage > 0f) {
                 tvBatteryVal?.text = String.format(java.util.Locale.US, "%.1f", data.batteryVoltage)
             }
 
-            // Destaque de cor de segurança para o óleo CVT JF011E
-            if (data.cvtFluidTempC > -40) {
+            if (data.cvtFluidTempC >= 0) {
                 tvCvtTempVal?.text = "${data.cvtFluidTempC}°"
                 val tempColor = when {
-                    data.cvtFluidTempC < 50 -> Color.parseColor("#60A5FA")   // Frio (Azul)
-                    data.cvtFluidTempC <= 90 -> Color.parseColor("#4ADE80")  // Ideal (Verde)
-                    data.cvtFluidTempC <= 105 -> Color.parseColor("#FBBF24") // Atenção (Amarelo)
-                    else -> Color.parseColor("#EF4444")                      // Quente (Vermelho)
+                    data.cvtFluidTempC < 50 -> Color.parseColor("#60A5FA")
+                    data.cvtFluidTempC <= 90 -> Color.parseColor("#4ADE80")
+                    data.cvtFluidTempC <= 105 -> Color.parseColor("#FBBF24")
+                    else -> Color.parseColor("#EF4444")
                 }
                 tvCvtTempVal?.setTextColor(tempColor)
             }
