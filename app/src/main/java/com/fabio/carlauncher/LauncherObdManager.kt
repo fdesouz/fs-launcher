@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
@@ -130,7 +131,7 @@ class LauncherObdManager(private val context: Context) {
                 SystemClock.sleep(500)
                 sendAndReceive(outStream, inStream, "AT E0")     // Echo off
                 sendAndReceive(outStream, inStream, "AT L0")     // Linefeed off
-                sendAndReceive(outStream, inStream, "AT SP 6")   // ISO 15765-4 CAN (11 bit ID, 500 kbaud)
+                sendAndReceive(outStream, inStream, "AT SP 0")   // Detecção automática de protocolo
 
                 var lastTcmPollAt = 0L
 
@@ -194,11 +195,14 @@ class LauncherObdManager(private val context: Context) {
 
                     SystemClock.sleep(60)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.e("LauncherObd", "Falha na conexão/leitura OBD2", e)
                 if (!isRunning) break
                 updateState(ConnectionState.ERROR)
             } finally {
-                try { socket?.close() } catch (_: Exception) {}
+                try {
+                    socket?.close()
+                } catch (_: Exception) {}
                 socket = null
             }
 
@@ -287,7 +291,7 @@ class LauncherObdManager(private val context: Context) {
         if (idx >= 0 && clean.length >= idx + 64) {
             // Byte do AD count (posição AD no frame 2101)
             val byteHex = clean.substring(idx + 58, idx + 60)
-            val ad = byteHex.toDoubleOrNull() ?: return null
+            val ad = byteHex.toIntOrNull(16)?.toDouble() ?: return null
             val temp = (0.000000002344 * ad.pow(5.0)) +
                     (-0.000001387 * ad.pow(4.0)) +
                     (0.0003193 * ad.pow(3.0)) +
