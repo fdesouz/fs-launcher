@@ -81,6 +81,7 @@ class MainActivity : Activity() {
     internal lateinit var nightDimmer: LauncherNightDimmer
     internal lateinit var extras: LauncherExtras
     internal var obdManager: LauncherObdManager? = null
+    internal lateinit var telemetryUi: LauncherTelemetryUi
 
     companion object {
         // Sobrevivem ao recreate() (troca de tema) para a tela não "piscar" sem dados.
@@ -219,6 +220,7 @@ class MainActivity : Activity() {
         extras = LauncherExtras(this, root, isNight)
         radarUi = LauncherRadarUi(this, root) { isNight }
         nightDimmer = LauncherNightDimmer(this, root) { isNight }
+        telemetryUi = LauncherTelemetryUi(this, root, { obdManager }, { isNight })
 
         obdManager = LauncherObdManager(this).apply {
             onDataUpdated = { updateGpsViews() }
@@ -292,6 +294,10 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
+        if (::telemetryUi.isInitialized && telemetryUi.isOpen()) {
+            telemetryUi.hide()
+            return
+        }
         if (drawerView.visibility == View.VISIBLE) showHome()
     }
 
@@ -299,6 +305,7 @@ class MainActivity : Activity() {
         override fun run() {
             checkTheme()
             updateGpsViews()
+            if (::telemetryUi.isInitialized && telemetryUi.isOpen()) telemetryUi.updateValues()
             maybeFetchWeather()
             pollSessions()
             if (::extras.isInitialized) extras.parkingTick(homeView.visibility == View.VISIBLE)
