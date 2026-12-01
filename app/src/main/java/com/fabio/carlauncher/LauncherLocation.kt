@@ -127,10 +127,23 @@ internal fun MainActivity.updateGpsViews() {
     (tvSpeed as? SpeedPlateView)?.limitMode = LauncherSpeedSettings.mode(this)
     val fresh = gpsFixFresh()
     val g = gpsLoc
-    val speed = if (fresh && g != null && g.hasSpeed()) g.speed * 3.6f else -1f
-    tvSpeed.text = if(speed >= 0f) speed.roundToInt().toString() else "--"
+    val gpsSpeed = if (fresh && g != null && g.hasSpeed()) g.speed * 3.6f else -1f
+
+    // Fallback inteligente OBD2 <-> GPS
+    val mode = prefs.getString("speed_source_mode", "auto") ?: "auto"
+    val obdData = obdManager?.latestData
+    val obdFresh = obdData != null && obdData.speedKmh >= 0 && (SystemClock.elapsedRealtime() - obdData.timestamp < 2500L)
+
+    val finalSpeed = when (mode) {
+        "gps" -> gpsSpeed
+        "obd" -> if (obdFresh) obdData!!.speedKmh.toFloat() else -1f
+        else -> if (obdFresh) obdData!!.speedKmh.toFloat() else gpsSpeed
+    }
+
+    tvSpeed.text = if (finalSpeed >= 0f) finalSpeed.roundToInt().toString() else "--"
+
     if (extrasReady) {
-        extras.sample(speed, fresh && speed >= 0f)
+        extras.sample(finalSpeed, (obdFresh || fresh) && finalSpeed >= 0f)
         (tvSpeed as? SpeedPlateView)?.exceeded = extras.speedColor(Color.BLACK) != Color.BLACK
     }
 
