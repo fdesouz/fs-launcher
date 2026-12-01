@@ -113,7 +113,10 @@ class LauncherObdManager(private val context: Context) {
     }
 
     private fun connectSocket(device: BluetoothDevice, adapter: BluetoothAdapter): BluetoothSocket {
-        adapter.cancelDiscovery()
+        try {
+            adapter.cancelDiscovery()
+        } catch (_: SecurityException) {
+        }
         val attempts = listOf<Pair<String, () -> BluetoothSocket>>(
             "padrao" to { device.createRfcommSocketToServiceRecord(sppUuid) },
             "inseguro" to { device.createInsecureRfcommSocketToServiceRecord(sppUuid) },
