@@ -80,6 +80,7 @@ class MainActivity : Activity() {
     // fs-night-filter-013
     internal lateinit var nightDimmer: LauncherNightDimmer
     internal lateinit var extras: LauncherExtras
+    internal var obdManager: LauncherObdManager? = null
 
     companion object {
         // Sobrevivem ao recreate() (troca de tema) para a tela não "piscar" sem dados.
@@ -218,6 +219,11 @@ class MainActivity : Activity() {
         extras = LauncherExtras(this, root, isNight)
         radarUi = LauncherRadarUi(this, root) { isNight }
         nightDimmer = LauncherNightDimmer(this, root) { isNight }
+
+        obdManager = LauncherObdManager(this).apply {
+            onDataUpdated = { updateGpsViews() }
+        }
+
         setContentView(root)
         applyTypography(root)
         showHome()
@@ -238,6 +244,7 @@ class MainActivity : Activity() {
             )
         }
         startLocation()
+        obdManager?.start()
         pollSessions()
         handler.removeCallbacks(ticker)
         handler.post(ticker)
@@ -247,6 +254,7 @@ class MainActivity : Activity() {
         super.onPause()
         if (::radarUi.isInitialized) radarUi.pause()
         if (::extras.isInitialized) extras.pause()
+        obdManager?.stop()
         handler.removeCallbacks(ticker)
         stopLocation()
         stopMedia()
@@ -267,6 +275,7 @@ class MainActivity : Activity() {
         LauncherDialogs.dismissAll(this)
         if (::nightDimmer.isInitialized) nightDimmer.destroy()
         if (::radarUi.isInitialized) radarUi.destroy()
+        obdManager?.stop()
         handler.removeCallbacks(ticker)
         super.onDestroy()
     }
