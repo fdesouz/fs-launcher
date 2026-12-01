@@ -1,0 +1,251 @@
+package com.fabio.carlauncher
+
+import android.app.Activity
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/**
+ * Interface em tela cheia dedicada à Telemetria ao vivo.
+ *
+ * Exibe dados da ECU (velocidade, RPM, temperatura da água, bateria)
+ * e do TCM Jatco JF011E (temperatura do fluido CVT e contador de degradação).
+ */
+class LauncherTelemetryUi(
+    private val host: Activity,
+    private val root: FrameLayout,
+    private val getObdManager: () -> LauncherObdManager?,
+    private val isNight: () -> Boolean
+) {
+    private var container: View? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var tvSpeedVal: TextView? = null
+    private var tvRpmVal: TextView? = null
+    private var tvCoolantVal: TextView? = null
+    private var tvBatteryVal: TextView? = null
+    private var tvCvtTempVal: TextView? = null
+    private var tvCvtDegVal: TextView? = null
+    private var tvStatus: TextView? = null
+
+    private fun dp(v: Int): Int = (v * host.resources.displayMetrics.density + 0.5f).toInt()
+
+    fun isOpen(): Boolean = container != null
+
+    fun show() {
+        if (container != null) return
+        val night = isNight()
+
+        val bgColor = if (night) Color.parseColor("#111418") else Color.parseColor("#EDF0F5")
+        val cardColor = if (night) Color.parseColor("#20252D") else Color.parseColor("#FFFFFF")
+        val textColor = if (night) Color.parseColor("#E3E7ED") else Color.parseColor("#161B22")
+        val mutedColor = if (night) Color.parseColor("#A9B1BC") else Color.parseColor("#556070")
+        val accentColor = if (night) Color.parseColor("#A8C7FA") else Color.parseColor("#1A5FB4")
+
+        val panel = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgColor)
+            isClickable = true
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+
+        // Barra superior
+        val topBar = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val btnBack = TextView(host).apply {
+            text = "← Voltar"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTextColor(textColor)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = GradientDrawable().apply {
+                setColor(cardColor)
+                cornerRadius = dp(12).toFloat()
+            }
+            isClickable = true
+            setOnClickListener { hide() }
+        }
+        topBar.addView(btnBack)
+
+        val title = TextView(host).apply {
+            text = "Telemetria & Câmbio CVT (JF011E)"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextColor(textColor)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(16), 0, 0, 0)
+        }
+        topBar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+
+        tvStatus = TextView(host).apply {
+            text = "OBD2: Aguardando..."
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(mutedColor)
+        }
+        topBar.addView(tvStatus)
+        panel.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Grid com os cards de telemetria
+        val scroll = ScrollView(host).apply { isFillViewport = true }
+        val content = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        // Linha 1: Painel do Motor
+        val row1 = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        val cardSpeed = createGaugeCard("Velocidade", "--", "km/h", cardColor, textColor, mutedColor)
+        tvSpeedVal = cardSpeed.second
+        val cardRpm = createGaugeCard("Rotação", "--", "RPM", cardColor, textColor, mutedColor)
+        tvRpmVal = cardRpm.second
+        val cardVolt = createGaugeCard("Bateria", "--", "Volts", cardColor, textColor, mutedColor)
+        tvBatteryVal = cardVolt.second
+
+        row1.addView(cardSpeed.first, LinearLayout.LayoutParams(0, dp(115), 1f).apply { rightMargin = dp(8) })
+        row1.addView(cardRpm.first, LinearLayout.LayoutParams(0, dp(115), 1f).apply { rightMargin = dp(8) })
+        row1.addView(cardVolt.first, LinearLayout.LayoutParams(0, dp(115), 1f))
+        content.addView(row1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        // Linha 2: Temperatura do Motor e Câmbio CVT
+        val row2 = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        val cardCoolant = createGaugeCard("Líquido do Motor", "--", "°C", cardColor, textColor, mutedColor)
+        tvCoolantVal = cardCoolant.second
+        val cardCvtTemp = createGaugeCard("Fluido CVT (Câmbio)", "--", "°C", cardColor, accentColor, mutedColor)
+        tvCvtTempVal = cardCvtTemp.second
+        val cardCvtDeg = createGaugeCard("Degradação do Fluido", "--", "pontos", cardColor, textColor, mutedColor)
+        tvCvtDegVal = cardCvtDeg.second
+
+        row2.addView(cardCoolant.first, LinearLayout.LayoutParams(0, dp(115), 1f).apply { rightMargin = dp(8) })
+        row2.addView(cardCvtTemp.first, LinearLayout.LayoutParams(0, dp(115), 1f).apply { rightMargin = dp(8) })
+        row2.addView(cardCvtDeg.first, LinearLayout.LayoutParams(0, dp(115), 1f))
+        content.addView(row2, LinearLayout.LayoutParams(-1, -2))
+
+        scroll.addView(content, ViewGroup.LayoutParams(-1, -1))
+        panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        root.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        container = panel
+
+        updateValues()
+    }
+
+    fun hide() {
+        container?.let {
+            root.removeView(it)
+            container = null
+            tvSpeedVal = null
+            tvRpmVal = null
+            tvCoolantVal = null
+            tvBatteryVal = null
+            tvCvtTempVal = null
+            tvCvtDegVal = null
+            tvStatus = null
+        }
+    }
+
+    fun updateValues() {
+        val mgr = getObdManager() ?: return
+        val data = mgr.latestData
+
+        mainHandler.post {
+            tvStatus?.text = when (mgr.state) {
+                LauncherObdManager.ConnectionState.CONNECTED -> "OBD2 Conectado (Fluence)"
+                LauncherObdManager.ConnectionState.CONNECTING -> "OBD2 Conectando..."
+                LauncherObdManager.ConnectionState.ERROR -> "OBD2 Erro de leitura"
+                else -> "OBD2 Desconectado"
+            }
+
+            if (data.speedKmh >= 0) {
+                tvSpeedVal?.text = data.speedKmh.toString()
+            }
+            if (data.rpm >= 0) {
+                tvRpmVal?.text = data.rpm.toString()
+            }
+            if (data.coolantTempC > -40) {
+                tvCoolantVal?.text = "${data.coolantTempC}°"
+            }
+            if (data.batteryVoltage > 0f) {
+                tvBatteryVal?.text = String.format(java.util.Locale.US, "%.1f", data.batteryVoltage)
+            }
+
+            // Destaque de cor de segurança para o óleo CVT JF011E
+            if (data.cvtFluidTempC > -40) {
+                tvCvtTempVal?.text = "${data.cvtFluidTempC}°"
+                val tempColor = when {
+                    data.cvtFluidTempC < 50 -> Color.parseColor("#60A5FA")   // Frio (Azul)
+                    data.cvtFluidTempC <= 90 -> Color.parseColor("#4ADE80")  // Ideal (Verde)
+                    data.cvtFluidTempC <= 105 -> Color.parseColor("#FBBF24") // Atenção (Amarelo)
+                    else -> Color.parseColor("#EF4444")                      // Quente (Vermelho)
+                }
+                tvCvtTempVal?.setTextColor(tempColor)
+            }
+
+            if (data.cvtDegradation >= 0) {
+                tvCvtDegVal?.text = data.cvtDegradation.toString()
+            }
+        }
+    }
+
+    private fun createGaugeCard(
+        title: String,
+        initVal: String,
+        unit: String,
+        cardBg: Int,
+        textCol: Int,
+        mutedCol: Int
+    ): Pair<View, TextView> {
+        val box = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(cardBg)
+                cornerRadius = dp(14).toFloat()
+            }
+        }
+
+        val tvTitle = TextView(host).apply {
+            text = title
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(mutedCol)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        box.addView(tvTitle)
+
+        val tvVal = TextView(host).apply {
+            text = initVal
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 36f)
+            setTextColor(textCol)
+            setTypeface(typeface, Typeface.BOLD)
+            includeFontPadding = false
+        }
+        box.addView(tvVal)
+
+        val tvUnit = TextView(host).apply {
+            text = unit
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(mutedCol)
+        }
+        box.addView(tvUnit)
+
+        return Pair(box, tvVal)
+    }
+}
