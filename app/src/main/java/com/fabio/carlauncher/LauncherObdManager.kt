@@ -12,7 +12,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
-import kotlin.math.pow
 
 class LauncherObdManager(private val context: Context) {
 
@@ -46,6 +45,10 @@ class LauncherObdManager(private val context: Context) {
 
     @Volatile
     var lastError: String? = null
+        private set
+
+    @Volatile
+    var cvtRaw: String = ""
         private set
 
     private val debugLines = ArrayDeque<String>()
@@ -185,8 +188,6 @@ class LauncherObdManager(private val context: Context) {
                     var rpmVal = latestData.rpm
                     var tempVal = latestData.coolantTempC
                     var voltVal = latestData.batteryVoltage
-                    var cvtTemp = latestData.cvtFluidTempC
-                    var cvtDeg = latestData.cvtDegradation
                     var gotEcu = false
 
                     parseSpeed(sendAndReceive(outStream, inStream, "010D"))?.let { spd = it; gotEcu = true }
@@ -206,9 +207,9 @@ class LauncherObdManager(private val context: Context) {
                     if (now - lastTcmPollAt > 3000L) {
                         lastTcmPollAt = now
                         sendAndReceive(outStream, inStream, "ATSH7E1")
-                        sendAndReceive(outStream, inStream, "10C0")
-                        parseCvtTempJf011e(sendAndReceive(outStream, inStream, "2101"))?.let { cvtTemp = it }
-                        parseCvtDegradation(sendAndReceive(outStream, inStream, "2110"))?.let { cvtDeg = it }
+                        val r10 = sendAndReceive(outStream, inStream, "10C0")
+                        val r2101 = sendAndReceive(outStream, inStream, "2101", 3000L)
+                        cvtRaw = "10C0: " + compact(r10) + "\n2101: " + compact(r2101)
                         sendAndReceive(outStream, inStream, "ATSH7DF")
                     }
 
@@ -217,8 +218,8 @@ class LauncherObdManager(private val context: Context) {
                         rpm = rpmVal,
                         coolantTempC = tempVal,
                         batteryVoltage = voltVal,
-                        cvtFluidTempC = cvtTemp,
-                        cvtDegradation = cvtDeg,
+                        cvtFluidTempC = latestData.cvtFluidTempC,
+                        cvtDegradation = latestData.cvtDegradation,
                         timestamp = SystemClock.elapsedRealtime()
                     )
                     latestData = newData
@@ -245,6 +246,9 @@ class LauncherObdManager(private val context: Context) {
         }
         updateState(ConnectionState.DISCONNECTED)
     }
+
+    private fun compact(raw: String): String =
+        raw.replace("\r", " ").replace("\n", " ").replace(">", "").trim()
 
     private fun sendAndReceive(
         out: OutputStream,
@@ -277,7 +281,7 @@ class LauncherObdManager(private val context: Context) {
             }
         }
         val text = sb.toString()
-        debug("$cmd -> " + text.replace("\r", " ").replace("\n", " ").replace(">", "").trim())
+        debug("$cmd -> " + compact(text))
         return text
     }
 
@@ -324,33 +328,5 @@ class LauncherObdManager(private val context: Context) {
         val clean = raw.replace("\r", "").replace("\n", "").replace(">", "").trim()
         val match = Regex("(\\d+\\.?\\d*)\\s*V", RegexOption.IGNORE_CASE).find(clean)
         return match?.groupValues?.get(1)?.toFloatOrNull()
-    }
-
-    private fun parseCvtTempJf011e(raw: String): Int? {
-        val clean = cleanResponse(raw)
-        val idx = clean.indexOf("6101")
-        if (idx >= 0 && clean.length >= idx + 64) {
-            val byteHex = clean.substring(idx + 58, idx + 60)
-            val ad = byteHex.toIntOrNull(16)?.toDouble() ?: return null
-            val temp = (0.000000002344 * ad.pow(5.0)) +
-                    (-0.000001387 * ad.pow(4.0)) +
-                    (0.0003193 * ad.pow(3.0)) +
-                    (-0.03501 * ad.pow(2.0)) +
-                    (2.302 * ad) + (-36.6)
-            return temp.toInt().coerceIn(-40, 200)
-        }
-        return null
-    }
-
-    private fun parseCvtDegradation(raw: String): Int? {
-        val clean = cleanResponse(raw)
-        val idx = clean.indexOf("6110")
-        if (idx >= 0 && clean.length >= idx + 10) {
-            val a = clean.substring(idx + 4, idx + 6).toIntOrNull(16) ?: return null
-            val b = clean.substring(idx + 6, idx + 8).toIntOrNull(16) ?: return null
-            val c = clean.substring(idx + 8, idx + 10).toIntOrNull(16) ?: return null
-            return (a * 65536) + (b * 256) + c
-        }
-        return null
     }
 }

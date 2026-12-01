@@ -33,6 +33,7 @@ class LauncherTelemetryUi(
     private var tvCvtDegVal: TextView? = null
     private var tvStatus: TextView? = null
     private var tvDebug: TextView? = null
+    private var tvCvtRaw: TextView? = null
 
     private fun dp(v: Int): Int = (v * host.resources.displayMetrics.density + 0.5f).toInt()
 
@@ -131,6 +132,15 @@ class LauncherTelemetryUi(
         row2.addView(cardCvtDeg.first, LinearLayout.LayoutParams(0, dp(115), 1f))
         content.addView(row2, LinearLayout.LayoutParams(-1, -2))
 
+        tvCvtRaw = TextView(host).apply {
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(accentColor)
+            setTextIsSelectable(true)
+            setPadding(dp(4), dp(12), dp(4), 0)
+        }
+        content.addView(tvCvtRaw, LinearLayout.LayoutParams(-1, -2))
+
         tvDebug = TextView(host).apply {
             typeface = Typeface.MONOSPACE
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -160,6 +170,7 @@ class LauncherTelemetryUi(
             tvCvtDegVal = null
             tvStatus = null
             tvDebug = null
+            tvCvtRaw = null
         }
     }
 
@@ -175,6 +186,7 @@ class LauncherTelemetryUi(
                 LauncherObdManager.ConnectionState.ERROR -> "OBD2 Erro: ${mgr.lastError ?: "leitura"}"
                 else -> "OBD2 Desconectado"
             }
+            tvCvtRaw?.text = mgr.cvtRaw
             tvDebug?.text = mgr.debugSnapshot()
 
             if (data.speedKmh >= 0) {
