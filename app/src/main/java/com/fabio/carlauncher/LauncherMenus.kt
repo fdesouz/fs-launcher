@@ -68,14 +68,77 @@ import kotlin.math.sin
 // ------------------------------------------------------------------ menu e diagnóstico
 
 internal fun MainActivity.showMenu() {
-    val groups = arrayOf("Aparência", "Radares e sons", "Viagem e personalização", "Dados e backup", "Sistema e diagnóstico")
+    val groups = arrayOf("Aparência", "Radares e sons", "Viagem e personalização", "Scanner OBD2 / Telemetria", "Dados e backup", "Sistema e diagnóstico")
     newDialog().setTitle("FS-Launcher").setItems(groups) { _, index ->
         when(index) {
             0 -> showAppearance()
             1 -> radarUi.showMenu()
             2 -> extras.showSettings()
-            3 -> showBackupMenu()
-            4 -> showSystemMenu()
+            3 -> showObdMenu()
+            4 -> showBackupMenu()
+            5 -> showSystemMenu()
+        }
+    }.show()
+}
+
+/** Menu de pareamento e configuração do leitor OBD2 Bluetooth. */
+internal fun MainActivity.showObdMenu() {
+    val obdManager = LauncherObdManager(this)
+    val savedAddr = obdManager.getSelectedDeviceAddress()
+    val bonded = obdManager.getBondedDevices()
+
+    val options = arrayOf(
+        if (savedAddr == null) "Selecionar leitor Bluetooth (Nenhum)" else "Leitor selecionado: $savedAddr",
+        "Modo de velocidade: ${prefs.getString("speed_source_mode", "auto")}",
+        "Desconectar / Limpar leitor salvo"
+    )
+
+    newDialog().setTitle("Scanner OBD2 (ELM327)").setItems(options) { _, index ->
+        when (index) {
+            0 -> {
+                if (bonded.isEmpty()) {
+                    newDialog().setTitle("Nenhum leitor pareado")
+                        .setMessage("Nenhum dispositivo Bluetooth encontrado. Abra os ajustes do Android, pareie seu leitor OBD2 (ex: OBDII) e tente novamente.")
+                        .setPositiveButton("Ajustes do Android") { _, _ -> openAndroidSettings() }
+                        .setNegativeButton("Fechar", null)
+                        .show()
+                } else {
+                    val names = bonded.map { "${it.name ?: "Desconhecido"} (${it.address})" }.toTypedArray()
+                    newDialog().setTitle("Escolha o adaptador OBD2")
+                        .setItems(names) { _, sel ->
+                            val chosen = bonded[sel]
+                            obdManager.setSelectedDeviceAddress(chosen.address)
+                            toast("Leitor selecionado: ${chosen.name ?: chosen.address}")
+                        }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                }
+            }
+            1 -> {
+                val modes = arrayOf("Automático (OBD2 com fallback GPS)", "Apenas GPS", "Apenas OBD2")
+                val curVal = when (prefs.getString("speed_source_mode", "auto")) {
+                    "gps" -> 1
+                    "obd" -> 2
+                    else -> 0
+                }
+                newDialog().setTitle("Fonte de velocidade")
+                    .setSingleChoiceItems(modes, curVal) { d, which ->
+                        val code = when (which) {
+                            1 -> "gps"
+                            2 -> "obd"
+                            else -> "auto"
+                        }
+                        prefs.edit().putString("speed_source_mode", code).apply()
+                        d.dismiss()
+                        toast("Modo alterado para: ${modes[which]}")
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
+            2 -> {
+                obdManager.setSelectedDeviceAddress(null)
+                toast("Leitor OBD2 desvinculado.")
+            }
         }
     }.show()
 }
@@ -223,18 +286,18 @@ internal fun MainActivity.sysProp(key: String): String = try {
 internal fun MainActivity.showDiagnostics() {
     val dm = resources.displayMetrics
     val sb = StringBuilder()
-    sb.append("FS-Launcher ${LauncherErrorLog.version(this)}\n")
-    sb.append("Tema: ${themeLabel()} (agora: ${if (isNight) "escuro" else "claro"})\n")
-    sb.append("Tela: ${dm.widthPixels} x ${dm.heightPixels} px, densidade ${dm.densityDpi} dpi\n")
-    sb.append("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
-    sb.append("Placa: ${sysProp("ro.product.board")}  SoC: ${sysProp("ro.board.platform")}\n")
-    sb.append("Firmware: ${sysProp("ro.build.display.id")}\n")
-    sb.append("Modelo: ${sysProp("ro.product.model")}\n")
+    sb.append("FS-Launcher ${LauncherErrorLog.version(this)}\\n")
+    sb.append("Tema: ${themeLabel()} (agora: ${if (isNight) "escuro" else "claro"})\\n")
+    sb.append("Tela: ${dm.widthPixels} x ${dm.heightPixels} px, densidade ${dm.densityDpi} dpi\\n")
+    sb.append("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\\n")
+    sb.append("Placa: ${sysProp("ro.product.board")}  SoC: ${sysProp("ro.board.platform")}\\n")
+    sb.append("Firmware: ${sysProp("ro.build.display.id")}\\n")
+    sb.append("Modelo: ${sysProp("ro.product.model")}\\n")
 
     val home = packageManager.resolveActivity(
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
     )
-    sb.append("Home atual: ${home?.activityInfo?.packageName ?: "-"}\n")
+    sb.append("Home atual: ${home?.activityInfo?.packageName ?: "-"}\\n")
 
     sb.append("Localização: permissão ${if (hasLocationPermission()) "ok" else "NEGADA"}")
     try {
@@ -245,32 +308,32 @@ internal fun MainActivity.showDiagnostics() {
     } catch (e: Exception) {
         sb.append(", erro ao ler provedores")
     }
-    sb.append(", fix recente: ${if (gpsFixFresh()) "sim" else "não"}\n")
-    sb.append("Previsão: ${if (weather != null) "ok" else if (weatherFailed) "falhou" else "pendente"}\n")
+    sb.append(", fix recente: ${if (gpsFixFresh()) "sim" else "não"}\\n")
+    sb.append("Previsão: ${if (weather != null) "ok" else if (weatherFailed) "falhou" else "pendente"}\\n")
     val rise = prefs.getInt("sun_rise_min", -1)
     val set = prefs.getInt("sun_set_min", -1)
     if (rise >= 0 && set >= 0) {
-        sb.append(String.format(Locale.US, "Sol: nasce %02d:%02d, põe %02d:%02d\n", rise / 60, rise % 60, set / 60, set % 60))
+        sb.append(String.format(Locale.US, "Sol: nasce %02d:%02d, põe %02d:%02d\\n", rise / 60, rise % 60, set / 60, set % 60))
     } else {
-        sb.append("Sol: sem dados, usando 06:00 e 18:00\n")
+        sb.append("Sol: sem dados, usando 06:00 e 18:00\\n")
     }
-    sb.append("Mídia: acesso a notificações ${if (notificationAccessEnabled()) "ativo" else "DESLIGADO"}\n")
+    sb.append("Mídia: acesso a notificações ${if (notificationAccessEnabled()) "ativo" else "DESLIGADO"}\\n")
     if (notificationAccessEnabled()) {
         try {
             val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val list = msm.getActiveSessions(ComponentName(this, MediaListener::class.java))
-            if (list.isEmpty()) sb.append("  nenhuma sessão de mídia ativa\n")
+            if (list.isEmpty()) sb.append("  nenhuma sessão de mídia ativa\\n")
             for (m in list) {
-                sb.append("  ${m.packageName}: estado ${m.playbackState?.state ?: "-"}, faixa ${m.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "-"}\n")
+                sb.append("  ${m.packageName}: estado ${m.playbackState?.state ?: "-"}, faixa ${m.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "-"}\\n")
             }
         } catch (e: Exception) {
-            sb.append("  erro ao ler sessões: ${e.message}\n")
+            sb.append("  erro ao ler sessões: ${e.message}\\n")
         }
     }
-    sb.append("\n")
+    sb.append("\\n")
 
-    sb.append("Pacotes de interesse (pacote -> tela que abre):\n")
-    val re = Regex("hcn|radio|tuner|mcu|canbus|swc|steer|sprd|launcher|autochips|auto\\.")
+    sb.append("Pacotes de interesse (pacote -> tela que abre):\\n")
+    val re = Regex("hcn|radio|tuner|mcu|canbus|swc|steer|sprd|launcher|autochips|auto\\\\.")
     try {
         val pkgs = packageManager.getInstalledPackages(0)
             .map { it.packageName }
@@ -278,13 +341,13 @@ internal fun MainActivity.showDiagnostics() {
             .sorted()
         for (p in pkgs) {
             val cls = packageManager.getLaunchIntentForPackage(p)?.component?.className
-            sb.append("• $p -> ${cls ?: "(sem ícone)"}\n")
+            sb.append("• $p -> ${cls ?: "(sem ícone)"}\\n")
         }
     } catch (e: Exception) {
-        sb.append("Erro ao listar: ${e.message}\n")
+        sb.append("Erro ao listar: ${e.message}\\n")
     }
 
-    sb.append("\nÚltimo erro registrado:\n${LauncherErrorLog.read(this).take(8000)}\n")
+    sb.append("\\nÚltimo erro registrado:\\n${LauncherErrorLog.read(this).take(8000)}\\n")
     val tv = TextView(this).apply {
         text = sb.toString()
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
