@@ -239,11 +239,16 @@ class MainActivity : Activity() {
         refreshTiles()
         updateWeatherViews()
         updateGpsViews()
-        if (!hasLocationPermission() && !askedPermission) {
+        if (!askedPermission) {
             askedPermission = true
-            requestPermissions(
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1
+            val perms = mutableListOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            requestPermissions(perms.toTypedArray(), 1)
         }
         startLocation()
         obdManager?.start()
@@ -266,6 +271,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         startLocation()
         updateGpsViews()
+        obdManager?.start()
     }
 
     override fun recreate() {
