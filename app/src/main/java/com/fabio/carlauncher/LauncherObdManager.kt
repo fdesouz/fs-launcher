@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -11,6 +12,8 @@ import android.util.Log
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
@@ -53,6 +56,16 @@ class LauncherObdManager(private val context: Context) {
         private set
 
     private val debugLines = ArrayDeque<String>()
+    private val tcmHistory = ArrayDeque<String>()
+
+    @Volatile
+    private var lastRaw10 = ""
+
+    @Volatile
+    private var lastRaw91 = ""
+
+    @Volatile
+    private var lastRaw03 = ""
 
     private var workerThread: Thread? = null
     @Volatile
@@ -91,6 +104,40 @@ class LauncherObdManager(private val context: Context) {
             debugLines.addLast(line.take(90))
             while (debugLines.size > 14) debugLines.removeFirst()
         }
+    }
+
+    private fun addHistory(line: String) {
+        synchronized(tcmHistory) {
+            tcmHistory.addLast(line)
+            while (tcmHistory.size > 120) tcmHistory.removeFirst()
+        }
+    }
+
+    fun buildReport(): String {
+        val d = latestData
+        val sb = StringBuilder()
+        sb.append("FS-Launcher - relatorio de telemetria CVT\n")
+        sb.append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())).append('\n')
+        sb.append("FS-Launcher ").append(LauncherErrorLog.version(context)).append('\n')
+        sb.append("Android ").append(Build.VERSION.RELEASE).append(" / API ")
+            .append(Build.VERSION.SDK_INT).append('\n')
+        sb.append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
+        sb.append("Leitor: ").append(getSelectedDeviceAddress() ?: "-").append('\n')
+        sb.append("Estado: ").append(state).append("  erro: ").append(lastError ?: "-").append('\n')
+        sb.append("Velocidade=").append(d.speedKmh).append(" km/h  RPM=").append(d.rpm)
+            .append("  Motor=").append(d.coolantTempC).append("C  Bateria=")
+            .append(d.batteryVoltage).append("V\n")
+        sb.append("CVT no cartao=").append(d.cvtFluidTempC).append("C\n\n")
+        sb.append("== Bloco CVT atual ==\n").append(cvtRaw).append("\n\n")
+        sb.append("== Respostas cruas ==\n10C0: ").append(lastRaw10)
+            .append("\n2191: ").append(lastRaw91)
+            .append("\n2103: ").append(lastRaw03).append("\n\n")
+        sb.append("== Historico (mais antigo primeiro) ==\n")
+        synchronized(tcmHistory) {
+            for (l in tcmHistory) sb.append(l).append('\n')
+        }
+        sb.append("\n== Ultimos comandos ==\n").append(debugSnapshot()).append('\n')
+        return sb.toString().take(120000)
     }
 
     @Synchronized
@@ -214,11 +261,13 @@ class LauncherObdManager(private val context: Context) {
                         sendAndReceive(outStream, inStream, "ATSH7E1")
                         sendAndReceive(outStream, inStream, "ATH1")
                         val r10 = sendAndReceive(outStream, inStream, "10C0")
+                        lastRaw10 = compact(r10)
 
                         val sbOut = StringBuilder()
                         sbOut.append("10C0: ").append(tail("10C0", r10)).append('\n')
 
                         val r91 = sendAndReceive(outStream, inStream, "2191", 3000L)
+                        lastRaw91 = compact(r91)
                         val b91 = bytesAfter(assemblePayload(r91), "6191")
                         if (b91.isNotEmpty() && !firstById.containsKey(0x91)) firstById[0x91] = b91
                         sbOut.append("2191 (").append(b91.size).append(" B): ")
@@ -237,6 +286,7 @@ class LauncherObdManager(private val context: Context) {
                         }
 
                         val r03 = sendAndReceive(outStream, inStream, "2103", 3000L)
+                        lastRaw03 = compact(r03)
                         val b03 = bytesAfter(assemblePayload(r03), "6103")
                         sbOut.append("2103 (").append(b03.size).append(" B): ")
                             .append(formatBytes(b03, null))
@@ -246,6 +296,14 @@ class LauncherObdManager(private val context: Context) {
                         sbOut.append('\n')
                         sbOut.append("legenda: * mudou, ^ perto de 146, # temp+40, $ temp+50, @ temp direta")
                         cvtRaw = sbOut.toString()
+
+                        addHistory(
+                            SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) +
+                                " motor=" + tempVal + " rpm=" + rpmVal + " vel=" + spd +
+                                " N=" + (n ?: -1) +
+                                (if (n != null) " T1=" + String.format(Locale.US, "%.1f", cvtTempFromCount(n)) else "") +
+                                "\n   2191: " + hex(b91) + "\n   2103: " + hex(b03)
+                        )
 
                         sendAndReceive(outStream, inStream, "ATH0")
                         sendAndReceive(outStream, inStream, "ATSH7DF")
@@ -291,6 +349,9 @@ class LauncherObdManager(private val context: Context) {
 
     private fun tail(cmd: String, raw: String): String =
         compact(raw).removePrefix(cmd).trim()
+
+    private fun hex(b: List<Int>): String =
+        b.joinToString(" ") { String.format(Locale.US, "%02X", it) }
 
     private fun assemblePayload(raw: String): String {
         val payload = StringBuilder()

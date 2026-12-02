@@ -1,6 +1,7 @@
 package com.fabio.carlauncher
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -15,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 
 class LauncherTelemetryUi(
     private val host: Activity,
@@ -38,6 +40,24 @@ class LauncherTelemetryUi(
     private fun dp(v: Int): Int = (v * host.resources.displayMetrics.density + 0.5f).toInt()
 
     fun isOpen(): Boolean = container != null
+
+    private fun exportReport() {
+        val mgr = getObdManager()
+        if (mgr == null) {
+            Toast.makeText(host, "OBD2 indisponível", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "FS-Launcher relatório CVT")
+                putExtra(Intent.EXTRA_TEXT, mgr.buildReport())
+            }
+            host.startActivity(Intent.createChooser(send, "Exportar relatório"))
+        } catch (e: Exception) {
+            Toast.makeText(host, "Não foi possível exportar: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
 
     fun show() {
         if (container != null) return
@@ -84,6 +104,20 @@ class LauncherTelemetryUi(
         }
         topBar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
 
+        val btnExport = TextView(host).apply {
+            text = "Exportar"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(accentColor)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = GradientDrawable().apply {
+                setColor(cardColor)
+                cornerRadius = dp(12).toFloat()
+            }
+            isClickable = true
+            setOnClickListener { exportReport() }
+        }
+        topBar.addView(btnExport, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+
         tvStatus = TextView(host).apply {
             text = "OBD2: Aguardando..."
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -92,7 +126,7 @@ class LauncherTelemetryUi(
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.END
         }
-        topBar.addView(tvStatus, LinearLayout.LayoutParams(dp(220), -2))
+        topBar.addView(tvStatus, LinearLayout.LayoutParams(dp(180), -2))
         panel.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
         val scroll = ScrollView(host).apply { isFillViewport = true }
