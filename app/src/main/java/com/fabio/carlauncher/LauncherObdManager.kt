@@ -11,6 +11,7 @@ import android.util.Log
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Locale
 import java.util.UUID
 
 class LauncherObdManager(private val context: Context) {
@@ -182,6 +183,8 @@ class LauncherObdManager(private val context: Context) {
 
                 var lastTcmPollAt = 0L
                 var emptyCycles = 0
+                var scanDone = false
+                var scanText = ""
 
                 while (isRunning && sock.isConnected) {
                     var spd = latestData.speedKmh
@@ -207,9 +210,29 @@ class LauncherObdManager(private val context: Context) {
                     if (now - lastTcmPollAt > 3000L) {
                         lastTcmPollAt = now
                         sendAndReceive(outStream, inStream, "ATSH7E1")
+                        sendAndReceive(outStream, inStream, "ATH1")
                         val r10 = sendAndReceive(outStream, inStream, "10C0")
-                        val r2101 = sendAndReceive(outStream, inStream, "2101", 3000L)
-                        cvtRaw = "10C0: " + compact(r10) + "\n2101: " + compact(r2101)
+                        if (!scanDone) {
+                            scanDone = true
+                            val sbScan = StringBuilder()
+                            for (id in 1..16) {
+                                val c = "21" + String.format(Locale.US, "%02X", id)
+                                val r = sendAndReceive(outStream, inStream, c, 1500L)
+                                sbScan.append(c).append(": ").append(tail(c, r)).append('\n')
+                            }
+                            scanText = sbScan.toString()
+                        }
+                        val r2103 = sendAndReceive(outStream, inStream, "2103", 3000L)
+                        val n = parseCvtCount(r2103)
+                        val calc = if (n != null) {
+                            "N=" + n + " -> T1=" +
+                                String.format(Locale.US, "%.1f", cvtTempFromCount(n)) + "C (teste)"
+                        } else {
+                            "N=?"
+                        }
+                        cvtRaw = "10C0: " + tail("10C0", r10) + "\n" + scanText +
+                            "2103: " + tail("2103", r2103) + "\n" + calc
+                        sendAndReceive(outStream, inStream, "ATH0")
                         sendAndReceive(outStream, inStream, "ATSH7DF")
                     }
 
@@ -249,6 +272,47 @@ class LauncherObdManager(private val context: Context) {
 
     private fun compact(raw: String): String =
         raw.replace("\r", " ").replace("\n", " ").replace(">", "").trim()
+
+    private fun tail(cmd: String, raw: String): String =
+        compact(raw).removePrefix(cmd).trim()
+
+    private fun parseCvtCount(raw: String): Int? {
+        val payload = StringBuilder()
+        for (line in raw.split('\r', '\n')) {
+            var l = line.replace(" ", "").replace(">", "").uppercase()
+            if (l.isEmpty()) continue
+            val colon = l.indexOf(':')
+            if (colon in 1..2) {
+                payload.append(l.substring(colon + 1))
+                continue
+            }
+            if (l.startsWith("7E") && l.length > 5) {
+                l = l.substring(3)
+                l = when {
+                    l.startsWith("1") -> l.drop(4)
+                    l.startsWith("2") -> l.drop(2)
+                    l.startsWith("0") -> l.drop(2)
+                    else -> l
+                }
+                payload.append(l)
+            }
+        }
+        val p = payload.toString()
+        val idx = p.indexOf("6103")
+        if (idx < 0) return null
+        val start = idx + 4 + 13 * 2
+        if (p.length < start + 2) return null
+        return p.substring(start, start + 2).toIntOrNull(16)
+    }
+
+    private fun cvtTempFromCount(n: Int): Double {
+        val x = n.toDouble()
+        return 2.344e-9 * x * x * x * x * x -
+            1.387e-6 * x * x * x * x +
+            3.193e-4 * x * x * x -
+            0.03501 * x * x +
+            2.302 * x - 36.6
+    }
 
     private fun sendAndReceive(
         out: OutputStream,
