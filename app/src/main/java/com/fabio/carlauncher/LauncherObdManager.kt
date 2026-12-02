@@ -59,11 +59,10 @@ class LauncherObdManager(private val context: Context) {
     private var isRunning = false
     private var socket: BluetoothSocket? = null
 
-    @Volatile
-    private var scanDone = false
-    private var foundIds: List<Int> = listOf(2, 3)
-    private var scanOther = ""
     private val firstById = HashMap<Int, List<Int>>()
+
+    @Volatile
+    private var cvtTempState = -1
 
     private val sppUuid: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
@@ -216,49 +215,35 @@ class LauncherObdManager(private val context: Context) {
                         sendAndReceive(outStream, inStream, "ATH1")
                         val r10 = sendAndReceive(outStream, inStream, "10C0")
 
-                        if (!scanDone) {
-                            val sbOther = StringBuilder()
-                            val newFound = ArrayList<Int>(foundIds)
-                            var shown = 0
-                            for (id in 0x11..0xFF) {
-                                if (!isRunning) break
-                                cvtRaw = "Varredura 21xx em andamento: " +
-                                    String.format(Locale.US, "%02X", id) + " / FF (aguarde)"
-                                if (id % 8 == 0) sendAndReceive(outStream, inStream, "10C0")
-                                val c = "21" + String.format(Locale.US, "%02X", id)
-                                val r = sendAndReceive(outStream, inStream, c, 800L)
-                                val pre = "61" + String.format(Locale.US, "%02X", id)
-                                val bytes = bytesAfter(assemblePayload(r), pre)
-                                if (bytes.isNotEmpty()) {
-                                    newFound.add(id)
-                                } else if (!cleanResponse(r).contains("7F2112") && shown < 12) {
-                                    sbOther.append(c).append(": ").append(tail(c, r).take(40)).append('\n')
-                                    shown++
-                                }
-                            }
-                            foundIds = newFound
-                            scanOther = sbOther.toString()
-                            scanDone = true
-                        }
-
                         val sbOut = StringBuilder()
                         sbOut.append("10C0: ").append(tail("10C0", r10)).append('\n')
-                        for (id in foundIds) {
-                            val c = "21" + String.format(Locale.US, "%02X", id)
-                            val pre = "61" + String.format(Locale.US, "%02X", id)
-                            val r = sendAndReceive(outStream, inStream, c, 3000L)
-                            val b = bytesAfter(assemblePayload(r), pre)
-                            if (b.isNotEmpty() && !firstById.containsKey(id)) firstById[id] = b
-                            sbOut.append(c).append(" (").append(b.size).append(" B): ")
-                                .append(formatBytes(b, firstById[id]))
-                            if (id == 3 && b.size >= 4) {
-                                sbOut.append("  C*256+D=").append(b[2] * 256 + b[3])
-                            }
-                            sbOut.append('\n')
+
+                        val r91 = sendAndReceive(outStream, inStream, "2191", 3000L)
+                        val b91 = bytesAfter(assemblePayload(r91), "6191")
+                        if (b91.isNotEmpty() && !firstById.containsKey(0x91)) firstById[0x91] = b91
+                        sbOut.append("2191 (").append(b91.size).append(" B): ")
+                            .append(formatBytes(b91, firstById[0x91])).append('\n')
+                        val n = b91.getOrNull(13)
+                        if (n != null && n in 20..250) {
+                            val t1 = cvtTempFromCount(n)
+                            val t2 = cvtTemp2FromCount(n)
+                            if (t1 > -20.0 && t1 < 150.0) cvtTempState = Math.round(t1).toInt()
+                            sbOut.append("N=").append(n)
+                                .append(" -> T1=").append(String.format(Locale.US, "%.1f", t1))
+                                .append("C  T2=").append(String.format(Locale.US, "%.1f", t2))
+                                .append("C (conferir com CVTz50)\n")
+                        } else {
+                            sbOut.append("N(2191, pos 14)=?\n")
                         }
-                        if (scanOther.isNotEmpty()) {
-                            sbOut.append("outras respostas:\n").append(scanOther)
+
+                        val r03 = sendAndReceive(outStream, inStream, "2103", 3000L)
+                        val b03 = bytesAfter(assemblePayload(r03), "6103")
+                        sbOut.append("2103 (").append(b03.size).append(" B): ")
+                            .append(formatBytes(b03, null))
+                        if (b03.size >= 4) {
+                            sbOut.append("  C*256+D=").append(b03[2] * 256 + b03[3])
                         }
+                        sbOut.append('\n')
                         sbOut.append("legenda: * mudou, ^ perto de 146, # temp+40, $ temp+50, @ temp direta")
                         cvtRaw = sbOut.toString()
 
@@ -272,7 +257,7 @@ class LauncherObdManager(private val context: Context) {
                         rpm = rpmVal,
                         coolantTempC = tempVal,
                         batteryVoltage = voltVal,
-                        cvtFluidTempC = latestData.cvtFluidTempC,
+                        cvtFluidTempC = cvtTempState,
                         cvtDegradation = latestData.cvtDegradation,
                         timestamp = SystemClock.elapsedRealtime()
                     )
@@ -369,6 +354,20 @@ class LauncherObdManager(private val context: Context) {
             }
         }
         return sb.toString()
+    }
+
+    private fun cvtTempFromCount(n: Int): Double {
+        val x = n.toDouble()
+        return 2.344e-9 * x * x * x * x * x -
+            1.387e-6 * x * x * x * x +
+            3.193e-4 * x * x * x -
+            0.03501 * x * x +
+            2.302 * x - 36.6
+    }
+
+    private fun cvtTemp2FromCount(n: Int): Double {
+        val x = n.toDouble()
+        return 0.0000286 * x * x * x - 0.00951 * x * x + 1.46 * x - 30.1
     }
 
     private fun sendAndReceive(
