@@ -59,6 +59,12 @@ class LauncherObdManager(private val context: Context) {
     private var isRunning = false
     private var socket: BluetoothSocket? = null
 
+    @Volatile
+    private var scanDone = false
+    private var foundIds: List<Int> = listOf(2, 3)
+    private var scanOther = ""
+    private val firstById = HashMap<Int, List<Int>>()
+
     private val sppUuid: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
     var onDataUpdated: ((TelemetryData) -> Unit)? = null
@@ -183,7 +189,6 @@ class LauncherObdManager(private val context: Context) {
 
                 var lastTcmPollAt = 0L
                 var emptyCycles = 0
-                var firstB2: List<Int>? = null
 
                 while (isRunning && sock.isConnected) {
                     var spd = latestData.speedKmh
@@ -207,35 +212,59 @@ class LauncherObdManager(private val context: Context) {
 
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastTcmPollAt > 3000L) {
-                        lastTcmPollAt = now
                         sendAndReceive(outStream, inStream, "ATSH7E1")
                         sendAndReceive(outStream, inStream, "ATH1")
                         val r10 = sendAndReceive(outStream, inStream, "10C0")
-                        val r2102 = sendAndReceive(outStream, inStream, "2102", 3000L)
-                        val r2103 = sendAndReceive(outStream, inStream, "2103", 3000L)
-                        val b2 = bytesAfter(assemblePayload(r2102), "6102")
-                        val b3 = bytesAfter(assemblePayload(r2103), "6103")
-                        if (b2.isNotEmpty() && firstB2 == null) firstB2 = b2
-                        val n = b2.getOrNull(13)
-                        val calc = if (n != null) {
-                            "N(2102, pos 14)=" + n + " -> T1=" +
-                                String.format(Locale.US, "%.1f", cvtTempFromCount(n)) + "C (teste)"
-                        } else {
-                            "N(2102, pos 14)=?"
+
+                        if (!scanDone) {
+                            val sbOther = StringBuilder()
+                            val newFound = ArrayList<Int>(foundIds)
+                            var shown = 0
+                            for (id in 0x11..0xFF) {
+                                if (!isRunning) break
+                                cvtRaw = "Varredura 21xx em andamento: " +
+                                    String.format(Locale.US, "%02X", id) + " / FF (aguarde)"
+                                if (id % 8 == 0) sendAndReceive(outStream, inStream, "10C0")
+                                val c = "21" + String.format(Locale.US, "%02X", id)
+                                val r = sendAndReceive(outStream, inStream, c, 800L)
+                                val pre = "61" + String.format(Locale.US, "%02X", id)
+                                val bytes = bytesAfter(assemblePayload(r), pre)
+                                if (bytes.isNotEmpty()) {
+                                    newFound.add(id)
+                                } else if (!cleanResponse(r).contains("7F2112") && shown < 12) {
+                                    sbOther.append(c).append(": ").append(tail(c, r).take(40)).append('\n')
+                                    shown++
+                                }
+                            }
+                            foundIds = newFound
+                            scanOther = sbOther.toString()
+                            scanDone = true
                         }
-                        val deg = if (b3.size >= 4) {
-                            "  C*256+D=" + (b3[2] * 256 + b3[3])
-                        } else {
-                            ""
+
+                        val sbOut = StringBuilder()
+                        sbOut.append("10C0: ").append(tail("10C0", r10)).append('\n')
+                        for (id in foundIds) {
+                            val c = "21" + String.format(Locale.US, "%02X", id)
+                            val pre = "61" + String.format(Locale.US, "%02X", id)
+                            val r = sendAndReceive(outStream, inStream, c, 3000L)
+                            val b = bytesAfter(assemblePayload(r), pre)
+                            if (b.isNotEmpty() && !firstById.containsKey(id)) firstById[id] = b
+                            sbOut.append(c).append(" (").append(b.size).append(" B): ")
+                                .append(formatBytes(b, firstById[id]))
+                            if (id == 3 && b.size >= 4) {
+                                sbOut.append("  C*256+D=").append(b[2] * 256 + b[3])
+                            }
+                            sbOut.append('\n')
                         }
-                        cvtRaw = "10C0: " + tail("10C0", r10) + "\n" +
-                            "2102 (" + b2.size + " B): " + formatBytes(b2, firstB2) + "\n" +
-                            "2103 (" + b3.size + " B): " + formatBytes(b3, null) + deg + "\n" +
-                            calc + "\n" +
-                            "raw 2102: " + tail("2102", r2102) + "\n" +
-                            "raw 2103: " + tail("2103", r2103)
+                        if (scanOther.isNotEmpty()) {
+                            sbOut.append("outras respostas:\n").append(scanOther)
+                        }
+                        sbOut.append("legenda: * mudou, ^ perto de 146, # temp+40, $ temp+50, @ temp direta")
+                        cvtRaw = sbOut.toString()
+
                         sendAndReceive(outStream, inStream, "ATH0")
                         sendAndReceive(outStream, inStream, "ATSH7DF")
+                        lastTcmPollAt = SystemClock.elapsedRealtime()
                     }
 
                     val newData = TelemetryData(
@@ -329,19 +358,17 @@ class LauncherObdManager(private val context: Context) {
         val sb = StringBuilder()
         for (i in b.indices) {
             if (i > 0) sb.append(' ')
-            sb.append(letter(i)).append('=').append(String.format(Locale.US, "%02X", b[i]))
-            if (ref != null && i < ref.size && ref[i] != b[i]) sb.append('*')
+            val v = b[i]
+            sb.append(letter(i)).append('=').append(String.format(Locale.US, "%02X", v))
+            if (ref != null && i < ref.size && ref[i] != v) sb.append('*')
+            when (v) {
+                in 143..150 -> sb.append('^')
+                in 109..115 -> sb.append('#')
+                in 119..125 -> sb.append('$')
+                in 69..75 -> sb.append('@')
+            }
         }
         return sb.toString()
-    }
-
-    private fun cvtTempFromCount(n: Int): Double {
-        val x = n.toDouble()
-        return 2.344e-9 * x * x * x * x * x -
-            1.387e-6 * x * x * x * x +
-            3.193e-4 * x * x * x -
-            0.03501 * x * x +
-            2.302 * x - 36.6
     }
 
     private fun sendAndReceive(
