@@ -183,8 +183,7 @@ class LauncherObdManager(private val context: Context) {
 
                 var lastTcmPollAt = 0L
                 var emptyCycles = 0
-                var scanDone = false
-                var scanText = ""
+                var firstB2: List<Int>? = null
 
                 while (isRunning && sock.isConnected) {
                     var spd = latestData.speedKmh
@@ -212,26 +211,29 @@ class LauncherObdManager(private val context: Context) {
                         sendAndReceive(outStream, inStream, "ATSH7E1")
                         sendAndReceive(outStream, inStream, "ATH1")
                         val r10 = sendAndReceive(outStream, inStream, "10C0")
-                        if (!scanDone) {
-                            scanDone = true
-                            val sbScan = StringBuilder()
-                            for (id in 1..16) {
-                                val c = "21" + String.format(Locale.US, "%02X", id)
-                                val r = sendAndReceive(outStream, inStream, c, 1500L)
-                                sbScan.append(c).append(": ").append(tail(c, r)).append('\n')
-                            }
-                            scanText = sbScan.toString()
-                        }
+                        val r2102 = sendAndReceive(outStream, inStream, "2102", 3000L)
                         val r2103 = sendAndReceive(outStream, inStream, "2103", 3000L)
-                        val n = parseCvtCount(r2103)
+                        val b2 = bytesAfter(assemblePayload(r2102), "6102")
+                        val b3 = bytesAfter(assemblePayload(r2103), "6103")
+                        if (b2.isNotEmpty() && firstB2 == null) firstB2 = b2
+                        val n = b2.getOrNull(13)
                         val calc = if (n != null) {
-                            "N=" + n + " -> T1=" +
+                            "N(2102, pos 14)=" + n + " -> T1=" +
                                 String.format(Locale.US, "%.1f", cvtTempFromCount(n)) + "C (teste)"
                         } else {
-                            "N=?"
+                            "N(2102, pos 14)=?"
                         }
-                        cvtRaw = "10C0: " + tail("10C0", r10) + "\n" + scanText +
-                            "2103: " + tail("2103", r2103) + "\n" + calc
+                        val deg = if (b3.size >= 4) {
+                            "  C*256+D=" + (b3[2] * 256 + b3[3])
+                        } else {
+                            ""
+                        }
+                        cvtRaw = "10C0: " + tail("10C0", r10) + "\n" +
+                            "2102 (" + b2.size + " B): " + formatBytes(b2, firstB2) + "\n" +
+                            "2103 (" + b3.size + " B): " + formatBytes(b3, null) + deg + "\n" +
+                            calc + "\n" +
+                            "raw 2102: " + tail("2102", r2102) + "\n" +
+                            "raw 2103: " + tail("2103", r2103)
                         sendAndReceive(outStream, inStream, "ATH0")
                         sendAndReceive(outStream, inStream, "ATSH7DF")
                     }
@@ -276,8 +278,9 @@ class LauncherObdManager(private val context: Context) {
     private fun tail(cmd: String, raw: String): String =
         compact(raw).removePrefix(cmd).trim()
 
-    private fun parseCvtCount(raw: String): Int? {
+    private fun assemblePayload(raw: String): String {
         val payload = StringBuilder()
+        var expected = 0
         for (line in raw.split('\r', '\n')) {
             var l = line.replace(" ", "").replace(">", "").uppercase()
             if (l.isEmpty()) continue
@@ -288,21 +291,48 @@ class LauncherObdManager(private val context: Context) {
             }
             if (l.startsWith("7E") && l.length > 5) {
                 l = l.substring(3)
-                l = when {
-                    l.startsWith("1") -> l.drop(4)
-                    l.startsWith("2") -> l.drop(2)
-                    l.startsWith("0") -> l.drop(2)
-                    else -> l
+                if (l.startsWith("1") && l.length >= 4) {
+                    expected = l.substring(1, 4).toIntOrNull(16) ?: 0
+                    l = l.drop(4)
+                } else if (l.startsWith("0")) {
+                    expected = l.substring(1, 2).toIntOrNull(16) ?: 0
+                    l = l.drop(2)
+                } else if (l.startsWith("2")) {
+                    l = l.drop(2)
                 }
                 payload.append(l)
             }
         }
-        val p = payload.toString()
-        val idx = p.indexOf("6103")
-        if (idx < 0) return null
-        val start = idx + 4 + 13 * 2
-        if (p.length < start + 2) return null
-        return p.substring(start, start + 2).toIntOrNull(16)
+        var p = payload.toString()
+        if (expected > 0 && p.length > expected * 2) p = p.substring(0, expected * 2)
+        return p
+    }
+
+    private fun bytesAfter(payload: String, prefix: String): List<Int> {
+        val idx = payload.indexOf(prefix)
+        if (idx < 0) return emptyList()
+        val data = payload.substring(idx + prefix.length)
+        val out = ArrayList<Int>()
+        var i = 0
+        while (i + 2 <= data.length) {
+            val v = data.substring(i, i + 2).toIntOrNull(16) ?: break
+            out.add(v)
+            i += 2
+        }
+        return out
+    }
+
+    private fun letter(i: Int): String =
+        if (i < 26) ('A' + i).toString() else "A" + ('A' + (i - 26))
+
+    private fun formatBytes(b: List<Int>, ref: List<Int>?): String {
+        val sb = StringBuilder()
+        for (i in b.indices) {
+            if (i > 0) sb.append(' ')
+            sb.append(letter(i)).append('=').append(String.format(Locale.US, "%02X", b[i]))
+            if (ref != null && i < ref.size && ref[i] != b[i]) sb.append('*')
+        }
+        return sb.toString()
     }
 
     private fun cvtTempFromCount(n: Int): Double {
