@@ -40,6 +40,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -71,6 +72,8 @@ import kotlin.math.sin
  * Segurar a faixa de tempo abre o diagnóstico.
  * Segurar uma área vazia abre as configurações do Android (saída de emergência).
  *
+ * Página Carro: atalho "Carro" no dock ou deslizar a Home para a esquerda.
+ *
  * Tema claro/escuro: chave "Tema" no topo e em Ajustes. Modo Auto troca no nascer e no pôr do sol.
  *
  * Não mexe em volume, rádio, volante nem câmera de ré: isso continua com o sistema da central.
@@ -82,6 +85,9 @@ class MainActivity : Activity() {
     internal lateinit var extras: LauncherExtras
     internal var obdManager: LauncherObdManager? = null
     internal lateinit var telemetryUi: LauncherTelemetryUi
+    internal var carPage: LauncherCarPage? = null
+    internal var swipeX = 0f
+    internal var swipeY = 0f
 
     companion object {
         // Sobrevivem ao recreate() (troca de tema) para a tela não "piscar" sem dados.
@@ -91,6 +97,7 @@ class MainActivity : Activity() {
     }
 
     internal val APPS = "@apps" // valor especial: abre a gaveta de apps
+    internal val CAR = "@car" // valor especial: abre a página Carro
 
     internal val tRadio = Tile("radio", "Rádio", "com.hcn.autoradio")
     internal val tMusic = Tile("music", "Música", "com.hcn.AutoMediaPlayer")
@@ -105,7 +112,8 @@ class MainActivity : Activity() {
     internal val tGallery = Tile("gallery", "Galeria", "com.hcn.gallery")
     internal val tSettings = Tile("settings", "Ajustes", "com.hcn.autosetting")
     internal val tFiles = Tile("files", "Arquivos", "com.mediatek.filemanager")
-    internal val dockTiles = listOf(tEq, tCamera, tGallery, tSettings, tFiles)
+    internal val tCar = Tile("car", "Carro", CAR)
+    internal val dockTiles = listOf(tEq, tCamera, tGallery, tSettings, tFiles, tCar)
 
     internal val allTiles = cardTiles + dockTiles
 
@@ -221,6 +229,7 @@ class MainActivity : Activity() {
         radarUi = LauncherRadarUi(this, root) { isNight }
         nightDimmer = LauncherNightDimmer(this, root) { isNight }
         telemetryUi = LauncherTelemetryUi(this, root, { obdManager }, { isNight })
+        carPage = LauncherCarPage(this, root)
 
         obdManager = LauncherObdManager(this).apply {
             onDataUpdated = { updateGpsViews() }
@@ -253,6 +262,7 @@ class MainActivity : Activity() {
         startLocation()
         obdManager?.start()
         pollSessions()
+        carPage?.resume()
         handler.removeCallbacks(ticker)
         handler.post(ticker)
     }
@@ -261,6 +271,7 @@ class MainActivity : Activity() {
         super.onPause()
         if (::radarUi.isInitialized) radarUi.pause()
         if (::extras.isInitialized) extras.pause()
+        carPage?.pause()
         obdManager?.stop()
         handler.removeCallbacks(ticker)
         stopLocation()
@@ -283,6 +294,7 @@ class MainActivity : Activity() {
         LauncherDialogs.dismissAll(this)
         if (::nightDimmer.isInitialized) nightDimmer.destroy()
         if (::radarUi.isInitialized) radarUi.destroy()
+        carPage?.pause()
         obdManager?.stop()
         handler.removeCallbacks(ticker)
         super.onDestroy()
@@ -304,7 +316,37 @@ class MainActivity : Activity() {
             telemetryUi.hide()
             return
         }
+        if (carPage?.isOpen() == true) {
+            carPage?.hide()
+            return
+        }
         if (drawerView.visibility == View.VISIBLE) showHome()
+    }
+
+    /** Deslizar a Home para a esquerda abre a página Carro; para a direita volta. */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swipeX = ev.rawX
+                swipeY = ev.rawY
+            }
+            MotionEvent.ACTION_UP -> {
+                val dx = ev.rawX - swipeX
+                val dy = ev.rawY - swipeY
+                val page = carPage
+                val telemetryOpen = ::telemetryUi.isInitialized && telemetryUi.isOpen()
+                if (page != null && !telemetryOpen &&
+                    Math.abs(dx) > dp(140) && Math.abs(dx) > Math.abs(dy) * 2
+                ) {
+                    if (dx < 0 && !page.isOpen() && homeView.visibility == View.VISIBLE && swipeY > dp(140)) {
+                        page.show()
+                    } else if (dx > 0 && page.isOpen()) {
+                        page.hide()
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     internal val ticker = object : Runnable {

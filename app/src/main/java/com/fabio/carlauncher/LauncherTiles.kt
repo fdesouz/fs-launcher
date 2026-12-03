@@ -90,7 +90,7 @@ internal fun MainActivity.assignedPackage(t: Tile): String? {
 }
 
 internal fun MainActivity.iconFor(pkg: String?): Drawable? {
-    if (pkg == null || pkg == APPS) return null
+    if (pkg == null || pkg == APPS || pkg == CAR) return null
     return try {
         packageManager.getApplicationIcon(pkg)
     } catch (e: Exception) {
@@ -106,6 +106,7 @@ internal fun MainActivity.appLabel(pkg: String): String? = try {
 
 internal fun MainActivity.automaticTileTitle(t: Tile, pkg: String?): String = when {
     pkg == APPS -> "Apps"
+    pkg == CAR -> "Carro"
     pkg == null || pkg == t.defaultPkg -> t.label
     else -> appLabel(pkg) ?: t.label
 }
@@ -149,6 +150,7 @@ internal fun MainActivity.renameTile(t: Tile) {
 }
 
 internal fun MainActivity.tileIcon(t: Tile, pkg: String?): Drawable {
+    if (pkg == CAR) return CarSymbol(colAccent)
     if (prefs.getBoolean("ui_app_icons", false)) iconFor(pkg)?.let { return it }
     return OemSymbol(if (pkg == APPS) "apps" else t.key, colAccent)
 }
@@ -157,6 +159,7 @@ internal fun MainActivity.activateTile(t: Tile) {
     val pkg = assignedPackage(t)
     when {
         pkg == APPS -> showDrawer()
+        pkg == CAR -> carPage?.show()
         pkg == null -> pickApp(t, false)
         else -> if (!launchPackage(pkg)) pickApp(t, false)
     }
@@ -248,6 +251,7 @@ internal fun MainActivity.buildDrawer() {
 }
 
 internal fun MainActivity.showDrawer() {
+    carPage?.hide()
     drawerGrid.adapter = newAppAdapter(loadApps(false))
     homeView.visibility = View.GONE
     floatingMenu.visibility = View.GONE
@@ -255,6 +259,7 @@ internal fun MainActivity.showDrawer() {
 }
 
 internal fun MainActivity.showHome() {
+    carPage?.hide()
     drawerView.visibility = View.GONE
     homeView.visibility = View.VISIBLE
     floatingMenu.visibility = View.VISIBLE
@@ -289,6 +294,10 @@ internal fun MainActivity.loadApps(showAll: Boolean): List<AppEntry> {
 internal fun MainActivity.launchPackage(pkg: String): Boolean {
     if (pkg == APPS) {
         showDrawer()
+        return true
+    }
+    if (pkg == CAR) {
+        carPage?.show()
         return true
     }
     val pm = packageManager
