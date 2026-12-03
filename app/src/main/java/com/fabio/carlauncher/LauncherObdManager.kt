@@ -272,17 +272,14 @@ class LauncherObdManager(private val context: Context) {
                         if (b91.isNotEmpty() && !firstById.containsKey(0x91)) firstById[0x91] = b91
                         sbOut.append("2191 (").append(b91.size).append(" B): ")
                             .append(formatBytes(b91, firstById[0x91])).append('\n')
-                        val n = b91.getOrNull(13)
-                        if (n != null && n in 20..250) {
-                            val t1 = cvtTempFromCount(n)
-                            val t2 = cvtTemp2FromCount(n)
-                            if (t1 > -20.0 && t1 < 150.0) cvtTempState = Math.round(t1).toInt()
-                            sbOut.append("N=").append(n)
-                                .append(" -> T1=").append(String.format(Locale.US, "%.1f", t1))
-                                .append("C  T2=").append(String.format(Locale.US, "%.1f", t2))
-                                .append("C (conferir com CVTz50)\n")
+                        val raw32 = b91.getOrNull(31)
+                        if (raw32 != null && raw32 in 30..220) {
+                            cvtTempState = raw32 - 50
+                            sbOut.append("B32=").append(raw32)
+                                .append(" -> ").append(raw32 - 50)
+                                .append("C (provisorio: byte 32 menos 50, conferir com CVTz50)\n")
                         } else {
-                            sbOut.append("N(2191, pos 14)=?\n")
+                            sbOut.append("B32(2191)=?\n")
                         }
 
                         val r03 = sendAndReceive(outStream, inStream, "2103", 3000L)
@@ -300,8 +297,7 @@ class LauncherObdManager(private val context: Context) {
                         addHistory(
                             SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) +
                                 " motor=" + tempVal + " rpm=" + rpmVal + " vel=" + spd +
-                                " N=" + (n ?: -1) +
-                                (if (n != null) " T1=" + String.format(Locale.US, "%.1f", cvtTempFromCount(n)) else "") +
+                                " B32=" + (raw32 ?: -1) + " B7=" + (b91.getOrNull(6) ?: -1) +
                                 "\n   2191: " + hex(b91) + "\n   2103: " + hex(b03)
                         )
 
@@ -415,20 +411,6 @@ class LauncherObdManager(private val context: Context) {
             }
         }
         return sb.toString()
-    }
-
-    private fun cvtTempFromCount(n: Int): Double {
-        val x = n.toDouble()
-        return 2.344e-9 * x * x * x * x * x -
-            1.387e-6 * x * x * x * x +
-            3.193e-4 * x * x * x -
-            0.03501 * x * x +
-            2.302 * x - 36.6
-    }
-
-    private fun cvtTemp2FromCount(n: Int): Double {
-        val x = n.toDouble()
-        return 0.0000286 * x * x * x - 0.00951 * x * x + 1.46 * x - 30.1
     }
 
     private fun sendAndReceive(
