@@ -273,11 +273,13 @@ class LauncherObdManager(private val context: Context) {
                         sbOut.append("2191 (").append(b91.size).append(" B): ")
                             .append(formatBytes(b91, firstById[0x91])).append('\n')
                         val raw32 = b91.getOrNull(31)
+                        var cvtT = -1
                         if (raw32 != null && raw32 in 30..220) {
-                            cvtTempState = raw32 - 50
+                            cvtT = Math.round(0.875 * raw32 - 37.125).toInt()
+                            cvtTempState = cvtT
                             sbOut.append("B32=").append(raw32)
-                                .append(" -> ").append(raw32 - 50)
-                                .append("C (provisorio: byte 32 menos 50, conferir com CVTz50)\n")
+                                .append(" -> ").append(cvtT)
+                                .append("C (provisorio: 0.875*B32-37.1, ajustado com 2 pares do CVTz50)\n")
                         } else {
                             sbOut.append("B32(2191)=?\n")
                         }
@@ -297,7 +299,7 @@ class LauncherObdManager(private val context: Context) {
                         addHistory(
                             SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) +
                                 " motor=" + tempVal + " rpm=" + rpmVal + " vel=" + spd +
-                                " B32=" + (raw32 ?: -1) + " B7=" + (b91.getOrNull(6) ?: -1) +
+                                " B32=" + (raw32 ?: -1) + " T=" + cvtT + " B7=" + (b91.getOrNull(6) ?: -1) +
                                 "\n   2191: " + hex(b91) + "\n   2103: " + hex(b03)
                         )
 
