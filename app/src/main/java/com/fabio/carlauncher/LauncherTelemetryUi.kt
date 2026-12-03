@@ -1,12 +1,16 @@
 package com.fabio.carlauncher
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -17,6 +21,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class LauncherTelemetryUi(
     private val host: Activity,
@@ -41,23 +48,71 @@ class LauncherTelemetryUi(
 
     fun isOpen(): Boolean = container != null
 
+    private fun shareReport(text: String) {
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "FS-Launcher relatório CVT")
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            host.startActivity(Intent.createChooser(send, "Enviar relatório"))
+        } catch (e: Exception) {
+            Toast.makeText(host, "Não foi possível enviar: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun exportReport() {
         val mgr = getObdManager()
         if (mgr == null) {
             Toast.makeText(host, "OBD2 indisponível", Toast.LENGTH_SHORT).show()
             return
         }
+        shareReport(mgr.buildReport())
+    }
+
+    private fun saveReport() {
+        val mgr = getObdManager()
+        if (mgr == null) {
+            Toast.makeText(host, "OBD2 indisponível", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val text = mgr.buildReport()
+        if (Build.VERSION.SDK_INT < 29) {
+            shareReport(text)
+            return
+        }
+        val name = "FS-Launcher-CVT-" +
+            SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".txt"
         try {
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "FS-Launcher relatório CVT")
-                putExtra(Intent.EXTRA_TEXT, mgr.buildReport())
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FS-Launcher")
             }
-            host.startActivity(Intent.createChooser(send, "Exportar relatório"))
+            val uri = host.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("não foi possível criar o arquivo")
+            val stream = host.contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("não foi possível gravar o arquivo")
+            stream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            Toast.makeText(host, "Salvo em Download/FS-Launcher/$name", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(host, "Não foi possível exportar: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(host, "Não foi possível salvar: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
+
+    private fun topButton(label: String, textColor: Int, bg: Int, action: () -> Unit): TextView =
+        TextView(host).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(textColor)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = GradientDrawable().apply {
+                setColor(bg)
+                cornerRadius = dp(12).toFloat()
+            }
+            isClickable = true
+            setOnClickListener { action() }
+        }
 
     fun show() {
         if (container != null) return
@@ -104,19 +159,14 @@ class LauncherTelemetryUi(
         }
         topBar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
 
-        val btnExport = TextView(host).apply {
-            text = "Exportar"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTextColor(accentColor)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = GradientDrawable().apply {
-                setColor(cardColor)
-                cornerRadius = dp(12).toFloat()
-            }
-            isClickable = true
-            setOnClickListener { exportReport() }
-        }
-        topBar.addView(btnExport, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+        topBar.addView(
+            topButton("Salvar .txt", accentColor, cardColor) { saveReport() },
+            LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+        )
+        topBar.addView(
+            topButton("Enviar", accentColor, cardColor) { exportReport() },
+            LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) }
+        )
 
         tvStatus = TextView(host).apply {
             text = "OBD2: Aguardando..."
@@ -126,7 +176,7 @@ class LauncherTelemetryUi(
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.END
         }
-        topBar.addView(tvStatus, LinearLayout.LayoutParams(dp(180), -2))
+        topBar.addView(tvStatus, LinearLayout.LayoutParams(dp(150), -2))
         panel.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
         val scroll = ScrollView(host).apply { isFillViewport = true }
