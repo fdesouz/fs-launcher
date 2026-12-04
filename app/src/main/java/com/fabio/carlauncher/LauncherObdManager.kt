@@ -26,7 +26,13 @@ class LauncherObdManager(private val context: Context) {
         val batteryVoltage: Float = -1f,
         val cvtFluidTempC: Int = -1,
         val cvtDegradation: Int = -1,
-        val timestamp: Long = 0L
+        val timestamp: Long = 0L,
+        val loadPct: Int = -1,
+        val throttlePct: Int = -1,
+        val priRpm: Int = -1,
+        val secRpm: Int = -1,
+        val ratio: Float = -1f,
+        val cvtCounter: Int = -1
     )
 
     enum class ConnectionState {
@@ -77,6 +83,15 @@ class LauncherObdManager(private val context: Context) {
     @Volatile
     private var cvtTempState = -1
 
+    @Volatile
+    private var priRpmState = -1
+
+    @Volatile
+    private var secRpmState = -1
+
+    @Volatile
+    private var counterState = -1
+
     private val sppUuid: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
     var onDataUpdated: ((TelemetryData) -> Unit)? = null
@@ -113,6 +128,9 @@ class LauncherObdManager(private val context: Context) {
         }
     }
 
+    private fun ratioOf(pri: Int, sec: Int, spd: Int): Float =
+        if (pri > 0 && sec >= 300 && spd >= 5) pri.toFloat() / sec.toFloat() else -1f
+
     fun buildReport(): String {
         val d = latestData
         val sb = StringBuilder()
@@ -127,6 +145,10 @@ class LauncherObdManager(private val context: Context) {
         sb.append("Velocidade=").append(d.speedKmh).append(" km/h  RPM=").append(d.rpm)
             .append("  Motor=").append(d.coolantTempC).append("C  Bateria=")
             .append(d.batteryVoltage).append("V\n")
+        sb.append("Carga=").append(d.loadPct).append("%  Acelerador=").append(d.throttlePct)
+            .append("%  Polia pri=").append(d.priRpm).append(" sec=").append(d.secRpm)
+            .append(" (provisorio)  Relacao=")
+            .append(if (d.ratio > 0f) String.format(Locale.US, "%.2f", d.ratio) else "-").append('\n')
         sb.append("CVT no cartao=").append(d.cvtFluidTempC).append("C\n\n")
         sb.append("== Bloco CVT atual ==\n").append(cvtRaw).append("\n\n")
         sb.append("== Respostas cruas ==\n10C0: ").append(lastRaw10)
@@ -241,12 +263,16 @@ class LauncherObdManager(private val context: Context) {
                     var rpmVal = latestData.rpm
                     var tempVal = latestData.coolantTempC
                     var voltVal = latestData.batteryVoltage
+                    var loadVal = latestData.loadPct
+                    var thrVal = latestData.throttlePct
                     var gotEcu = false
 
                     parseSpeed(sendAndReceive(outStream, inStream, "010D"))?.let { spd = it; gotEcu = true }
                     parseRpm(sendAndReceive(outStream, inStream, "010C"))?.let { rpmVal = it; gotEcu = true }
                     parseVoltage(sendAndReceive(outStream, inStream, "ATRV"))?.let { voltVal = it }
                     parseCoolant(sendAndReceive(outStream, inStream, "0105"))?.let { tempVal = it; gotEcu = true }
+                    parsePercent(sendAndReceive(outStream, inStream, "0104"), "4104")?.let { loadVal = it }
+                    parsePercent(sendAndReceive(outStream, inStream, "0111"), "4111")?.let { thrVal = it }
 
                     if (gotEcu) {
                         emptyCycles = 0
@@ -283,6 +309,12 @@ class LauncherObdManager(private val context: Context) {
                         } else {
                             sbOut.append("B32(2191)=?\n")
                         }
+                        if (b91.size > 13) {
+                            priRpmState = b91[2] * 256 + b91[3]
+                            secRpmState = b91[12] * 256 + b91[13]
+                            sbOut.append("polias (provisorio): pri=").append(priRpmState)
+                                .append(" sec=").append(secRpmState).append(" rpm\n")
+                        }
 
                         val r03 = sendAndReceive(outStream, inStream, "2103", 3000L)
                         lastRaw03 = compact(r03)
@@ -290,16 +322,21 @@ class LauncherObdManager(private val context: Context) {
                         sbOut.append("2103 (").append(b03.size).append(" B): ")
                             .append(formatBytes(b03, null))
                         if (b03.size >= 4) {
-                            sbOut.append("  C*256+D=").append(b03[2] * 256 + b03[3])
+                            counterState = b03[2] * 256 + b03[3]
+                            sbOut.append("  C*256+D=").append(counterState)
                         }
                         sbOut.append('\n')
                         sbOut.append("legenda: * mudou, ^ perto de 146, # temp+40, $ temp+50, @ temp direta")
                         cvtRaw = sbOut.toString()
 
+                        val ratioNow = ratioOf(priRpmState, secRpmState, spd)
                         addHistory(
                             SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) +
                                 " motor=" + tempVal + " rpm=" + rpmVal + " vel=" + spd +
+                                " carga=" + loadVal + " acel=" + thrVal +
                                 " B32=" + (raw32 ?: -1) + " T=" + cvtT + " B7=" + (b91.getOrNull(6) ?: -1) +
+                                " P=" + priRpmState + " S=" + secRpmState +
+                                " rel=" + (if (ratioNow > 0f) String.format(Locale.US, "%.2f", ratioNow) else "-") +
                                 "\n   2191: " + hex(b91) + "\n   2103: " + hex(b03)
                         )
 
@@ -315,7 +352,13 @@ class LauncherObdManager(private val context: Context) {
                         batteryVoltage = voltVal,
                         cvtFluidTempC = cvtTempState,
                         cvtDegradation = latestData.cvtDegradation,
-                        timestamp = SystemClock.elapsedRealtime()
+                        timestamp = SystemClock.elapsedRealtime(),
+                        loadPct = loadVal,
+                        throttlePct = thrVal,
+                        priRpm = priRpmState,
+                        secRpm = secRpmState,
+                        ratio = ratioOf(priRpmState, secRpmState, spd),
+                        cvtCounter = counterState
                     )
                     latestData = newData
                     mainHandler.post { onDataUpdated?.invoke(newData) }
@@ -485,6 +528,16 @@ class LauncherObdManager(private val context: Context) {
         if (idx >= 0 && clean.length >= idx + 6) {
             val a = clean.substring(idx + 4, idx + 6).toIntOrNull(16) ?: return null
             return a - 40
+        }
+        return null
+    }
+
+    private fun parsePercent(raw: String, tag: String): Int? {
+        val clean = cleanResponse(raw)
+        val idx = clean.indexOf(tag)
+        if (idx >= 0 && clean.length >= idx + tag.length + 2) {
+            val a = clean.substring(idx + tag.length, idx + tag.length + 2).toIntOrNull(16) ?: return null
+            return Math.round(a * 100f / 255f)
         }
         return null
     }

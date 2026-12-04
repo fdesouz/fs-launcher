@@ -24,16 +24,22 @@ import java.util.Locale
  * Abre pelo atalho Carro do dock ou deslizando a Home para a esquerda.
  */
 internal class LauncherCarPage(private val host: MainActivity, private val root: FrameLayout) {
+    private class Gauge(val view: View, val value: TextView, val unit: TextView)
+
     private var container: View? = null
     private val handler = Handler(Looper.getMainLooper())
 
     private var tvStatus: TextView? = null
     private var tvCvt: TextView? = null
+    private var tvCvtUnit: TextView? = null
+    private var tvRatio: TextView? = null
+    private var tvRpm: TextView? = null
+    private var tvLoad: TextView? = null
+    private var tvSpeed: TextView? = null
+    private var tvThrottle: TextView? = null
     private var tvCoolant: TextView? = null
     private var tvBattery: TextView? = null
-    private var tvSpeed: TextView? = null
-    private var tvRpm: TextView? = null
-    private var tvDeg: TextView? = null
+    private var tvInfo: TextView? = null
 
     private val tick = object : Runnable {
         override fun run() {
@@ -56,20 +62,24 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         }
     }
 
-    private fun gauge(title: String, unit: String): Pair<View, TextView> {
+    private fun gauge(title: String, unit: String): Gauge {
         val box = host.card().apply {
             gravity = Gravity.CENTER
-            setPadding(host.dp(10), host.dp(8), host.dp(10), host.dp(8))
+            setPadding(host.dp(8), host.dp(8), host.dp(8), host.dp(8))
             setOnClickListener { host.telemetryUi.show() }
         }
         box.addView(host.label(title, 13f, host.colMuted).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
-        val value = host.label("--", 34f, host.colText, bold = true)
+        val value = host.label("--", 30f, host.colText, bold = true)
         box.addView(value, LinearLayout.LayoutParams(-2, -2).apply { topMargin = host.dp(2) })
-        box.addView(host.label(unit, 12f, host.colMuted))
-        return Pair(box, value)
+        val unitView = host.label(unit, 12f, host.colMuted).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        box.addView(unitView)
+        return Gauge(box, value, unitView)
     }
 
     private fun row(cells: List<View>, height: Int): LinearLayout = LinearLayout(host).apply {
@@ -128,26 +138,39 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         val content = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
 
         val cvt = gauge("Fluido CVT", "°C")
+        val ratio = gauge("Relação (prov.)", "primária ÷ secundária")
+        val rpm = gauge("Rotação", "RPM")
+        val load = gauge("Carga do motor", "%")
+        val speed = gauge("Velocidade", "km/h")
+        val thr = gauge("Acelerador", "%")
         val coolant = gauge("Líquido do motor", "°C")
         val battery = gauge("Bateria", "V")
-        val speed = gauge("Velocidade", "km/h")
-        val rpm = gauge("Rotação", "RPM")
-        val deg = gauge("Degradação do fluido", "pontos")
-        tvCvt = cvt.second
-        tvCoolant = coolant.second
-        tvBattery = battery.second
-        tvSpeed = speed.second
-        tvRpm = rpm.second
-        tvDeg = deg.second
+        tvCvt = cvt.value
+        tvCvtUnit = cvt.unit
+        tvRatio = ratio.value
+        tvRpm = rpm.value
+        tvLoad = load.value
+        tvSpeed = speed.value
+        tvThrottle = thr.value
+        tvCoolant = coolant.value
+        tvBattery = battery.value
 
         content.addView(
-            row(listOf(cvt.first, coolant.first, battery.first), host.dp(98)),
+            row(listOf(cvt.view, ratio.view, rpm.view, load.view), host.dp(92)),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(8) }
         )
         content.addView(
-            row(listOf(speed.first, rpm.first, deg.first), host.dp(98)),
-            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(12) }
+            row(listOf(speed.view, thr.view, coolant.view, battery.view), host.dp(92)),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(6) }
         )
+        val info = host.label("Polias e contador: --", 12f, host.colMuted).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(host.dp(6), 0, host.dp(6), 0)
+        }
+        tvInfo = info
+        content.addView(info, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(8) })
         content.addView(
             row(
                 listOf(
@@ -190,11 +213,15 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         }
         tvStatus = null
         tvCvt = null
+        tvCvtUnit = null
+        tvRatio = null
+        tvRpm = null
+        tvLoad = null
+        tvSpeed = null
+        tvThrottle = null
         tvCoolant = null
         tvBattery = null
-        tvSpeed = null
-        tvRpm = null
-        tvDeg = null
+        tvInfo = null
     }
 
     private fun update() {
@@ -217,14 +244,35 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
                 when {
                     cvt < 50 -> Color.parseColor("#60A5FA")
                     cvt <= 90 -> Color.parseColor("#4ADE80")
-                    cvt <= 105 -> Color.parseColor("#FBBF24")
+                    cvt <= 110 -> Color.parseColor("#FBBF24")
                     else -> Color.parseColor("#EF4444")
                 }
             )
+            tvCvtUnit?.text = when {
+                cvt > 110 -> "°C · muito quente"
+                cvt > 90 -> "°C · quente"
+                else -> "°C"
+            }
         } else {
             tvCvt?.text = "--"
             tvCvt?.setTextColor(host.colText)
+            tvCvtUnit?.text = "°C"
         }
+
+        val ratio = d?.ratio ?: -1f
+        tvRatio?.text = if (live && ratio > 0f) String.format(Locale.US, "%.2f", ratio) else "--"
+
+        val rpm = d?.rpm ?: -1
+        tvRpm?.text = if (live && rpm >= 0) rpm.toString() else "--"
+
+        val load = d?.loadPct ?: -1
+        tvLoad?.text = if (live && load >= 0) load.toString() else "--"
+
+        val speed = d?.speedKmh ?: -1
+        tvSpeed?.text = if (live && speed >= 0) speed.toString() else "--"
+
+        val thr = d?.throttlePct ?: -1
+        tvThrottle?.text = if (live && thr >= 0) thr.toString() else "--"
 
         val coolant = d?.coolantTempC ?: -1
         tvCoolant?.text = if (live && coolant >= 0) "$coolant°" else "--"
@@ -232,14 +280,17 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         val volts = d?.batteryVoltage ?: -1f
         tvBattery?.text = if (live && volts > 0f) String.format(Locale.US, "%.1f", volts) else "--"
 
-        val speed = d?.speedKmh ?: -1
-        tvSpeed?.text = if (live && speed >= 0) speed.toString() else "--"
-
-        val rpm = d?.rpm ?: -1
-        tvRpm?.text = if (live && rpm >= 0) rpm.toString() else "--"
-
-        val deg = d?.cvtDegradation ?: -1
-        tvDeg?.text = if (live && deg >= 0) deg.toString() else "--"
+        val pri = d?.priRpm ?: -1
+        val sec = d?.secRpm ?: -1
+        val cnt = d?.cvtCounter ?: -1
+        tvInfo?.text = if (live) {
+            "Polia primária " + (if (pri >= 0) pri.toString() else "--") +
+                " rpm · secundária " + (if (sec >= 0) sec.toString() else "--") +
+                " rpm (provisório) · contador 2103: " + (if (cnt >= 0) cnt.toString() else "--") +
+                " (a confirmar)"
+        } else {
+            "Polias e contador: --"
+        }
     }
 }
 
