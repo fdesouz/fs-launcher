@@ -34,6 +34,8 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
     private var tvCvt: TextView? = null
     private var tvCvtUnit: TextView? = null
     private var tvRatio: TextView? = null
+    private var tvPri: TextView? = null
+    private var tvSec: TextView? = null
     private var tvRpm: TextView? = null
     private var tvLoad: TextView? = null
     private var tvSpeed: TextView? = null
@@ -66,16 +68,16 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
     private fun gauge(title: String, unit: String): Gauge {
         val box = host.card().apply {
             gravity = Gravity.CENTER
-            setPadding(host.dp(8), host.dp(8), host.dp(8), host.dp(8))
+            setPadding(host.dp(6), host.dp(8), host.dp(6), host.dp(8))
             setOnClickListener { host.telemetryUi.show() }
         }
-        box.addView(host.label(title, 13f, host.colMuted).apply {
+        box.addView(host.label(title, 12f, host.colMuted).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
-        val value = host.label("--", 30f, host.colText, bold = true)
+        val value = host.label("--", 28f, host.colText, bold = true)
         box.addView(value, LinearLayout.LayoutParams(-2, -2).apply { topMargin = host.dp(2) })
-        val unitView = host.label(unit, 12f, host.colMuted).apply {
+        val unitView = host.label(unit, 11f, host.colMuted).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -90,6 +92,20 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
                 if (i < cells.size - 1) rightMargin = host.dp(8)
             })
         }
+    }
+
+    private fun group(title: String, titleColor: Int, rows: List<List<View>>, height: Int): LinearLayout {
+        val g = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+        g.addView(host.label(title, 12f, titleColor).apply {
+            gravity = Gravity.START
+            setPadding(host.dp(4), 0, 0, host.dp(4))
+        }, LinearLayout.LayoutParams(-2, -2))
+        rows.forEachIndexed { r, cells ->
+            g.addView(row(cells, height), LinearLayout.LayoutParams(-1, -2).apply {
+                if (r < rows.size - 1) bottomMargin = host.dp(8)
+            })
+        }
+        return g
     }
 
     private fun chip(text: String, action: () -> Unit): View =
@@ -138,33 +154,54 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         val scroll = ScrollView(host).apply { isFillViewport = true }
         val content = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
 
-        val cvt = gauge("Fluido CVT", "°C")
-        val ratio = gauge("Relação (prov.)", "primária ÷ secundária")
         val rpm = gauge("Rotação", "RPM")
-        val load = gauge("Carga do motor", "%")
         val speed = gauge("Velocidade", "km/h")
+        val load = gauge("Carga do motor", "%")
         val thr = gauge("Acelerador", "%")
         val coolant = gauge("Líquido do motor", "°C")
         val battery = gauge("Bateria", "V")
-        tvCvt = cvt.value
-        tvCvtUnit = cvt.unit
-        tvRatio = ratio.value
+        val cvt = gauge("Fluido CVT", "°C")
+        val ratio = gauge("Relação (prov.)", "primária / secundária")
+        val pri = gauge("Polia primária", "rpm (prov.)")
+        val sec = gauge("Polia secundária", "rpm (prov.)")
         tvRpm = rpm.value
-        tvLoad = load.value
         tvSpeed = speed.value
+        tvLoad = load.value
         tvThrottle = thr.value
         tvCoolant = coolant.value
         tvBattery = battery.value
+        tvCvt = cvt.value
+        tvCvtUnit = cvt.unit
+        tvRatio = ratio.value
+        tvPri = pri.value
+        tvSec = sec.value
 
-        content.addView(
-            row(listOf(cvt.view, ratio.view, rpm.view, load.view), host.dp(92)),
-            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(8) }
+        val groups = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
+        groups.addView(
+            group(
+                "MOTOR", host.colMuted,
+                listOf(
+                    listOf(rpm.view, speed.view, load.view),
+                    listOf(thr.view, coolant.view, battery.view)
+                ),
+                host.dp(88)
+            ),
+            LinearLayout.LayoutParams(0, -2, 3f).apply { rightMargin = host.dp(12) }
         )
-        content.addView(
-            row(listOf(speed.view, thr.view, coolant.view, battery.view), host.dp(92)),
-            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(6) }
+        groups.addView(
+            group(
+                "CÂMBIO CVT", host.colAccent,
+                listOf(
+                    listOf(cvt.view, ratio.view),
+                    listOf(pri.view, sec.view)
+                ),
+                host.dp(88)
+            ),
+            LinearLayout.LayoutParams(0, -2, 2f)
         )
-        val info = host.label("Polias e contador: --", 12f, host.colMuted).apply {
+        content.addView(groups, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(6) })
+
+        val info = host.label("Contador 2103: --", 12f, host.colMuted).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -216,6 +253,8 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         tvCvt = null
         tvCvtUnit = null
         tvRatio = null
+        tvPri = null
+        tvSec = null
         tvRpm = null
         tvLoad = null
         tvSpeed = null
@@ -264,6 +303,12 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         val ratio = d?.ratio ?: -1f
         tvRatio?.text = if (live && ratio > 0f) String.format(Locale.US, "%.2f", ratio) else "--"
 
+        val pri = d?.priRpm ?: -1
+        tvPri?.text = if (live && pri >= 0) pri.toString() else "--"
+
+        val sec = d?.secRpm ?: -1
+        tvSec?.text = if (live && sec >= 0) sec.toString() else "--"
+
         val rpm = d?.rpm ?: -1
         tvRpm?.text = if (live && rpm >= 0) rpm.toString() else "--"
 
@@ -282,17 +327,9 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         val volts = d?.batteryVoltage ?: -1f
         tvBattery?.text = if (live && volts > 0f) String.format(Locale.US, "%.1f", volts) else "--"
 
-        val pri = d?.priRpm ?: -1
-        val sec = d?.secRpm ?: -1
         val cnt = d?.cvtCounter ?: -1
-        tvInfo?.text = if (live) {
-            "Polia primária " + (if (pri >= 0) pri.toString() else "--") +
-                " rpm · secundária " + (if (sec >= 0) sec.toString() else "--") +
-                " rpm (provisório) · contador 2103: " + (if (cnt >= 0) cnt.toString() else "--") +
-                " (a confirmar)"
-        } else {
-            "Polias e contador: --"
-        }
+        tvInfo?.text = "Contador 2103: " + (if (live && cnt >= 0) cnt.toString() else "--") +
+            " (a confirmar) · polias e relação provisórias"
     }
 }
 
