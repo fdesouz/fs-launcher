@@ -344,6 +344,7 @@ class LauncherTelemetryUi(
             }
             if (data.coolantTempC >= 0) {
                 tvCoolantVal?.text = "${data.coolantTempC}°"
+                tvCoolantVal?.setTextColor(coolantTempColor(data.coolantTempC))
             }
             if (data.batteryVoltage > 0f) {
                 tvBatteryVal?.text = String.format(java.util.Locale.US, "%.1f", data.batteryVoltage)

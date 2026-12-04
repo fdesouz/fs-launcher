@@ -19,6 +19,14 @@ import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
 
+/** Cor do líquido de arrefecimento: azul frio, verde trabalho, âmbar atenção, vermelho acima do recomendado. */
+internal fun coolantTempColor(c: Int): Int = when {
+    c < 70 -> Color.parseColor("#60A5FA")
+    c <= 100 -> Color.parseColor("#4ADE80")
+    c <= 110 -> Color.parseColor("#FBBF24")
+    else -> Color.parseColor("#EF4444")
+}
+
 /**
  * Página "Carro": cartões ao vivo do OBD2 e atalhos do que é do carro.
  * Abre pelo atalho Carro do dock ou deslizando a Home para a esquerda.
@@ -322,7 +330,13 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         tvThrottle?.text = if (live && thr >= 0) thr.toString() else "--"
 
         val coolant = d?.coolantTempC ?: -1
-        tvCoolant?.text = if (live && coolant >= 0) "$coolant°" else "--"
+        if (live && coolant >= 0) {
+            tvCoolant?.text = "$coolant°"
+            tvCoolant?.setTextColor(coolantTempColor(coolant))
+        } else {
+            tvCoolant?.text = "--"
+            tvCoolant?.setTextColor(host.colText)
+        }
 
         val volts = d?.batteryVoltage ?: -1f
         tvBattery?.text = if (live && volts > 0f) String.format(Locale.US, "%.1f", volts) else "--"
