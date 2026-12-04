@@ -5,6 +5,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Versão automática: no Actions vem do número da execução e do commit; local fica "-dev".
+val ciRun: Int? = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
+val ciSha: String? = providers.environmentVariable("GITHUB_SHA").orNull?.take(7)
+
 android {
     namespace = "com.fabio.carlauncher"
     compileSdk = 34
@@ -14,8 +18,8 @@ android {
         minSdk = 26
         // A central é Android 10 (API 29). Target 29 evita as restrições de visibilidade de pacotes do Android 11+.
         targetSdk = 29
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = maxOf(6, ciRun ?: 6)
+        versionName = if (ciRun != null) "0.7.$ciRun" + (if (ciSha != null) "-$ciSha" else "") else "0.7-dev"
     }
 
     signingConfigs {

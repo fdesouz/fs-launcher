@@ -28,6 +28,7 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
 
     private var container: View? = null
     private val handler = Handler(Looper.getMainLooper())
+    private val versionTag = "v" + LauncherErrorLog.version(host).substringBefore(" (")
 
     private var tvStatus: TextView? = null
     private var tvCvt: TextView? = null
@@ -127,7 +128,7 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val status = host.label("OBD2", 13f, host.colMuted).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
         tvStatus = status
@@ -230,12 +231,13 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         val state = mgr?.state
         val live = state == LauncherObdManager.ConnectionState.CONNECTED
 
-        tvStatus?.text = when (state) {
+        val statusText = when (state) {
             LauncherObdManager.ConnectionState.CONNECTED -> "OBD2 conectado"
             LauncherObdManager.ConnectionState.CONNECTING -> "OBD2 conectando..."
             LauncherObdManager.ConnectionState.ERROR -> "OBD2 com erro"
             else -> "OBD2 desconectado"
         }
+        tvStatus?.text = statusText + "\n" + versionTag
 
         val cvt = d?.cvtFluidTempC ?: -1
         if (live && cvt >= 0) {

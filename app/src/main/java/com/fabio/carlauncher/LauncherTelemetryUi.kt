@@ -33,13 +33,19 @@ class LauncherTelemetryUi(
 ) {
     private var container: View? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val versionTag = "v" + LauncherErrorLog.version(host).substringBefore(" (")
 
     private var tvSpeedVal: TextView? = null
     private var tvRpmVal: TextView? = null
+    private var tvLoadVal: TextView? = null
+    private var tvThrottleVal: TextView? = null
     private var tvCoolantVal: TextView? = null
     private var tvBatteryVal: TextView? = null
     private var tvCvtTempVal: TextView? = null
-    private var tvCvtDegVal: TextView? = null
+    private var tvRatioVal: TextView? = null
+    private var tvPriVal: TextView? = null
+    private var tvSecVal: TextView? = null
+    private var tvCounterVal: TextView? = null
     private var tvStatus: TextView? = null
     private var tvDebug: TextView? = null
     private var tvCvtRaw: TextView? = null
@@ -114,6 +120,31 @@ class LauncherTelemetryUi(
             setOnClickListener { action() }
         }
 
+    private fun column(title: String, titleColor: Int, rows: List<List<View?>>): LinearLayout {
+        val col = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(TextView(host).apply {
+            text = title
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(titleColor)
+            setTypeface(typeface, Typeface.BOLD)
+            letterSpacing = 0.1f
+            setPadding(dp(4), 0, 0, dp(6))
+        })
+        rows.forEachIndexed { r, cells ->
+            val line = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
+            cells.forEachIndexed { i, v ->
+                val child: View = v ?: View(host)
+                line.addView(child, LinearLayout.LayoutParams(0, dp(104), 1f).apply {
+                    if (i < cells.size - 1) rightMargin = dp(8)
+                })
+            }
+            col.addView(line, LinearLayout.LayoutParams(-1, -2).apply {
+                if (r < rows.size - 1) bottomMargin = dp(8)
+            })
+        }
+        return col
+    }
+
     fun show() {
         if (container != null) return
         val night = isNight()
@@ -150,14 +181,22 @@ class LauncherTelemetryUi(
         }
         topBar.addView(btnBack)
 
-        val title = TextView(host).apply {
+        val titleBox = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, 0, 0)
+        }
+        titleBox.addView(TextView(host).apply {
             text = "Telemetria & Câmbio CVT (JF011E)"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             setTextColor(textColor)
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(dp(16), 0, 0, 0)
-        }
-        topBar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        titleBox.addView(TextView(host).apply {
+            text = versionTag
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(mutedColor)
+        })
+        topBar.addView(titleBox, LinearLayout.LayoutParams(0, -2, 1f))
 
         topBar.addView(
             topButton("Salvar .txt", accentColor, cardColor) { saveReport() },
@@ -184,37 +223,50 @@ class LauncherTelemetryUi(
             orientation = LinearLayout.VERTICAL
         }
 
-        val row1 = LinearLayout(host).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-
         val cardSpeed = createGaugeCard("Velocidade", "--", "km/h", cardColor, textColor, mutedColor)
         tvSpeedVal = cardSpeed.second
         val cardRpm = createGaugeCard("Rotação", "--", "RPM", cardColor, textColor, mutedColor)
         tvRpmVal = cardRpm.second
+        val cardLoad = createGaugeCard("Carga do motor", "--", "%", cardColor, textColor, mutedColor)
+        tvLoadVal = cardLoad.second
+        val cardThr = createGaugeCard("Acelerador", "--", "%", cardColor, textColor, mutedColor)
+        tvThrottleVal = cardThr.second
+        val cardCoolant = createGaugeCard("Líquido do motor", "--", "°C", cardColor, textColor, mutedColor)
+        tvCoolantVal = cardCoolant.second
         val cardVolt = createGaugeCard("Bateria", "--", "Volts", cardColor, textColor, mutedColor)
         tvBatteryVal = cardVolt.second
 
-        row1.addView(cardSpeed.first, LinearLayout.LayoutParams(0, dp(115), 1f).apply { rightMargin = dp(8) })
-        row1.addView(cardRpm.first, LinearLayout.LayoutParams(0, dp(115), 1f).apply { rightMargin = dp(8) })
-        row1.addView(cardVolt.first, LinearLayout.LayoutParams(0, dp(115), 1f))
-        content.addView(row1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-
-        val row2 = LinearLayout(host).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-
-        val cardCoolant = createGaugeCard("Líquido do Motor", "--", "°C", cardColor, textColor, mutedColor)
-        tvCoolantVal = cardCoolant.second
-        val cardCvtTemp = createGaugeCard("Fluido CVT (Câmbio)", "--", "°C", cardColor, accentColor, mutedColor)
+        val cardCvtTemp = createGaugeCard("Fluido CVT", "--", "°C", cardColor, accentColor, mutedColor)
         tvCvtTempVal = cardCvtTemp.second
-        val cardCvtDeg = createGaugeCard("Degradação do Fluido", "--", "pontos", cardColor, textColor, mutedColor)
-        tvCvtDegVal = cardCvtDeg.second
+        val cardRatio = createGaugeCard("Relação (prov.)", "--", "primária ÷ secundária", cardColor, textColor, mutedColor)
+        tvRatioVal = cardRatio.second
+        val cardPri = createGaugeCard("Polia primária", "--", "rpm (provisório)", cardColor, textColor, mutedColor)
+        tvPriVal = cardPri.second
+        val cardSec = createGaugeCard("Polia secundária", "--", "rpm (provisório)", cardColor, textColor, mutedColor)
+        tvSecVal = cardSec.second
+        val cardCounter = createGaugeCard("Contador 2103", "--", "pontos (a confirmar)", cardColor, textColor, mutedColor)
+        tvCounterVal = cardCounter.second
 
-        row2.addView(cardCoolant.first, LinearLayout.LayoutParams(0, dp(115), 1f).apply { rightMargin = dp(8) })
-        row2.addView(cardCvtTemp.first, LinearLayout.LayoutParams(0, dp(115), 1f).apply { rightMargin = dp(8) })
-        row2.addView(cardCvtDeg.first, LinearLayout.LayoutParams(0, dp(115), 1f))
-        content.addView(row2, LinearLayout.LayoutParams(-1, -2))
+        val colMotor = column(
+            "MOTOR", mutedColor,
+            listOf(
+                listOf(cardSpeed.first, cardRpm.first),
+                listOf(cardLoad.first, cardThr.first),
+                listOf(cardCoolant.first, cardVolt.first)
+            )
+        )
+        val colCvt = column(
+            "CÂMBIO CVT", accentColor,
+            listOf(
+                listOf(cardCvtTemp.first, cardRatio.first),
+                listOf(cardPri.first, cardSec.first),
+                listOf(cardCounter.first, null)
+            )
+        )
+        val columns = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
+        columns.addView(colMotor, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        columns.addView(colCvt, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
+        content.addView(columns, LinearLayout.LayoutParams(-1, -2))
 
         tvCvtRaw = TextView(host).apply {
             typeface = Typeface.MONOSPACE
@@ -248,10 +300,15 @@ class LauncherTelemetryUi(
             container = null
             tvSpeedVal = null
             tvRpmVal = null
+            tvLoadVal = null
+            tvThrottleVal = null
             tvCoolantVal = null
             tvBatteryVal = null
             tvCvtTempVal = null
-            tvCvtDegVal = null
+            tvRatioVal = null
+            tvPriVal = null
+            tvSecVal = null
+            tvCounterVal = null
             tvStatus = null
             tvDebug = null
             tvCvtRaw = null
@@ -279,6 +336,12 @@ class LauncherTelemetryUi(
             if (data.rpm >= 0) {
                 tvRpmVal?.text = data.rpm.toString()
             }
+            if (data.loadPct >= 0) {
+                tvLoadVal?.text = data.loadPct.toString()
+            }
+            if (data.throttlePct >= 0) {
+                tvThrottleVal?.text = data.throttlePct.toString()
+            }
             if (data.coolantTempC >= 0) {
                 tvCoolantVal?.text = "${data.coolantTempC}°"
             }
@@ -291,14 +354,21 @@ class LauncherTelemetryUi(
                 val tempColor = when {
                     data.cvtFluidTempC < 50 -> Color.parseColor("#60A5FA")
                     data.cvtFluidTempC <= 90 -> Color.parseColor("#4ADE80")
-                    data.cvtFluidTempC <= 105 -> Color.parseColor("#FBBF24")
+                    data.cvtFluidTempC <= 110 -> Color.parseColor("#FBBF24")
                     else -> Color.parseColor("#EF4444")
                 }
                 tvCvtTempVal?.setTextColor(tempColor)
             }
 
-            if (data.cvtDegradation >= 0) {
-                tvCvtDegVal?.text = data.cvtDegradation.toString()
+            tvRatioVal?.text = if (data.ratio > 0f) String.format(Locale.US, "%.2f", data.ratio) else "--"
+            if (data.priRpm >= 0) {
+                tvPriVal?.text = data.priRpm.toString()
+            }
+            if (data.secRpm >= 0) {
+                tvSecVal?.text = data.secRpm.toString()
+            }
+            if (data.cvtCounter >= 0) {
+                tvCounterVal?.text = data.cvtCounter.toString()
             }
         }
     }
@@ -314,7 +384,7 @@ class LauncherTelemetryUi(
         val box = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
             background = GradientDrawable().apply {
                 setColor(cardBg)
                 cornerRadius = dp(14).toFloat()
@@ -332,7 +402,7 @@ class LauncherTelemetryUi(
 
         val tvVal = TextView(host).apply {
             text = initVal
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 36f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
             setTextColor(textCol)
             setTypeface(typeface, Typeface.BOLD)
             includeFontPadding = false
@@ -343,6 +413,8 @@ class LauncherTelemetryUi(
             text = unit
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(mutedCol)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
         box.addView(tvUnit)
 
