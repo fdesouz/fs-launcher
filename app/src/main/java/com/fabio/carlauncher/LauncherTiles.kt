@@ -152,6 +152,8 @@ internal fun MainActivity.renameTile(t: Tile) {
 internal fun MainActivity.tileIcon(t: Tile, pkg: String?): Drawable {
     if (pkg == CAR) return CarSymbol(colAccent)
     if (prefs.getBoolean("ui_app_icons", false)) iconFor(pkg)?.let { return it }
+    // App trocado pelo usuário: usa o ícone real do app em vez do desenho do card original.
+    if (pkg != null && pkg != APPS && pkg != t.defaultPkg) iconFor(pkg)?.let { return it }
     return OemSymbol(if (pkg == APPS) "apps" else t.key, colAccent)
 }
 

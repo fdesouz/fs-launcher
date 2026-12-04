@@ -1,5 +1,6 @@
 package com.fabio.carlauncher
 
+import android.app.AlertDialog
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -10,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -17,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.util.Locale
 
 /** Cor do líquido de arrefecimento: azul frio, verde trabalho, âmbar atenção, vermelho acima do recomendado. */
@@ -30,9 +33,15 @@ internal fun coolantTempColor(c: Int): Int = when {
 /**
  * Página "Carro": cartões ao vivo do OBD2 e atalhos do que é do carro.
  * Abre pelo atalho Carro do dock ou deslizando a Home para a esquerda.
+ * Segurar um cartão: mover (trocar de lugar dentro do grupo), renomear ou restaurar.
  */
 internal class LauncherCarPage(private val host: MainActivity, private val root: FrameLayout) {
-    private class Gauge(val view: View, val value: TextView, val unit: TextView)
+    private class Gauge(val id: String, val group: String, val view: View, val value: TextView, val unit: TextView)
+
+    private val motorIds = listOf("rpm", "speed", "load", "thr", "coolant", "battery")
+    private val cvtIds = listOf("cvt", "ratio", "pri", "sec")
+    private val gauges = HashMap<String, Gauge>()
+    private var moveFrom: String? = null
 
     private var container: View? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -73,24 +82,167 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         }
     }
 
-    private fun gauge(title: String, unit: String): Gauge {
+    private fun defaultTitle(id: String): String = when (id) {
+        "rpm" -> "Rotação"
+        "speed" -> "Velocidade"
+        "load" -> "Carga do motor"
+        "thr" -> "Acelerador"
+        "coolant" -> "Líquido do motor"
+        "battery" -> "Bateria"
+        "cvt" -> "Fluido CVT"
+        "ratio" -> "Relação (prov.)"
+        "pri" -> "Polia primária"
+        else -> "Polia secundária"
+    }
+
+    private fun unitOf(id: String): String = when (id) {
+        "rpm" -> "RPM"
+        "speed" -> "km/h"
+        "load", "thr" -> "%"
+        "coolant", "cvt" -> "°C"
+        "battery" -> "V"
+        "ratio" -> "primária / secundária"
+        else -> "rpm (prov.)"
+    }
+
+    private fun title(id: String): String =
+        host.prefs.getString("car_name_$id", null)?.takeIf { it.isNotBlank() } ?: defaultTitle(id)
+
+    private fun order(group: String, defaults: List<String>): List<String> {
+        val saved = host.prefs.getString("car_order_$group", null)
+            ?.split(",")?.filter { it.isNotBlank() } ?: return defaults
+        return if (saved.size == defaults.size && saved.toSet() == defaults.toSet()) saved else defaults
+    }
+
+    private fun editLocked(): Boolean = host.currentSpeed().kmh > 5f
+
+    private fun rebuild() {
+        hide()
+        show()
+    }
+
+    private fun gauge(id: String, group: String): Gauge {
         val box = host.card().apply {
             gravity = Gravity.CENTER
             setPadding(host.dp(6), host.dp(8), host.dp(6), host.dp(8))
-            setOnClickListener { host.telemetryUi.show() }
+            setOnClickListener { onGaugeTap(id) }
+            setOnLongClickListener {
+                showCardOptions(id)
+                true
+            }
         }
-        box.addView(host.label(title, 12f, host.colMuted).apply {
+        box.addView(host.label(title(id), 12f, host.colMuted).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
         val value = host.label("--", 28f, host.colText, bold = true)
         box.addView(value, LinearLayout.LayoutParams(-2, -2).apply { topMargin = host.dp(2) })
-        val unitView = host.label(unit, 11f, host.colMuted).apply {
+        val unitView = host.label(unitOf(id), 11f, host.colMuted).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         box.addView(unitView)
-        return Gauge(box, value, unitView)
+        val g = Gauge(id, group, box, value, unitView)
+        gauges[id] = g
+        return g
+    }
+
+    private fun onGaugeTap(id: String) {
+        val from = moveFrom
+        if (from == null) {
+            host.telemetryUi.show()
+            return
+        }
+        val a = gauges[from]
+        val b = gauges[id]
+        if (a == null || b == null) {
+            moveFrom = null
+            return
+        }
+        if (from == id) {
+            moveFrom = null
+            a.view.alpha = 1f
+            update()
+            return
+        }
+        if (a.group != b.group) {
+            Toast.makeText(host, "Só é possível trocar dentro do mesmo grupo.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (editLocked()) {
+            Toast.makeText(host, "Edição bloqueada com o carro em movimento.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val group = a.group
+        val defaults = if (group == "motor") motorIds else cvtIds
+        val ids = order(group, defaults).toMutableList()
+        val i = ids.indexOf(from)
+        val j = ids.indexOf(id)
+        if (i >= 0 && j >= 0) {
+            ids[i] = id
+            ids[j] = from
+            host.prefs.edit().putString("car_order_$group", ids.joinToString(",")).apply()
+        }
+        moveFrom = null
+        rebuild()
+    }
+
+    private fun showCardOptions(id: String) {
+        if (editLocked()) {
+            Toast.makeText(host, "Edição bloqueada com o carro em movimento.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val group = gauges[id]?.group ?: return
+        host.newDialog().setTitle(title(id))
+            .setItems(arrayOf("Mover", "Renomear", "Restaurar nome", "Restaurar ordem do grupo")) { _, index ->
+                when (index) {
+                    0 -> startMove(id)
+                    1 -> renameCard(id)
+                    2 -> {
+                        host.prefs.edit().remove("car_name_$id").apply()
+                        rebuild()
+                    }
+                    3 -> {
+                        host.prefs.edit().remove("car_order_$group").apply()
+                        rebuild()
+                    }
+                }
+            }.show()
+    }
+
+    private fun startMove(id: String) {
+        moveFrom = id
+        gauges[id]?.view?.alpha = 0.5f
+        update()
+    }
+
+    private fun renameCard(id: String) {
+        val input = LauncherDialogs.input(host, host.isNight).apply {
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            filters = arrayOf(android.text.InputFilter.LengthFilter(24))
+            setText(host.prefs.getString("car_name_$id", "") ?: "")
+            hint = defaultTitle(id)
+            selectAll()
+        }
+        val dialog = host.newDialog().setTitle("Nome do cartão")
+            .setMessage("Até 24 caracteres. Deixe vazio para usar o nome original.")
+            .setView(input).setPositiveButton("Salvar", null).setNegativeButton("Cancelar", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = input.text.toString().trim()
+                if (name.any { Character.isISOControl(it) }) {
+                    input.error = "Use um nome em uma linha"
+                } else {
+                    val e = host.prefs.edit()
+                    if (name.isEmpty()) e.remove("car_name_$id") else e.putString("car_name_$id", name)
+                    e.apply()
+                    dialog.dismiss()
+                    rebuild()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun row(cells: List<View>, height: Int): LinearLayout = LinearLayout(host).apply {
@@ -128,6 +280,8 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
 
     fun show() {
         if (container != null) return
+        gauges.clear()
+        moveFrom = null
 
         val panel = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
@@ -162,49 +316,27 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         val scroll = ScrollView(host).apply { isFillViewport = true }
         val content = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
 
-        val rpm = gauge("Rotação", "RPM")
-        val speed = gauge("Velocidade", "km/h")
-        val load = gauge("Carga do motor", "%")
-        val thr = gauge("Acelerador", "%")
-        val coolant = gauge("Líquido do motor", "°C")
-        val battery = gauge("Bateria", "V")
-        val cvt = gauge("Fluido CVT", "°C")
-        val ratio = gauge("Relação (prov.)", "primária / secundária")
-        val pri = gauge("Polia primária", "rpm (prov.)")
-        val sec = gauge("Polia secundária", "rpm (prov.)")
-        tvRpm = rpm.value
-        tvSpeed = speed.value
-        tvLoad = load.value
-        tvThrottle = thr.value
-        tvCoolant = coolant.value
-        tvBattery = battery.value
-        tvCvt = cvt.value
-        tvCvtUnit = cvt.unit
-        tvRatio = ratio.value
-        tvPri = pri.value
-        tvSec = sec.value
+        val motor = order("motor", motorIds).map { gauge(it, "motor") }
+        val cvtGroup = order("cvt", cvtIds).map { gauge(it, "cvt") }
+        tvRpm = gauges["rpm"]?.value
+        tvSpeed = gauges["speed"]?.value
+        tvLoad = gauges["load"]?.value
+        tvThrottle = gauges["thr"]?.value
+        tvCoolant = gauges["coolant"]?.value
+        tvBattery = gauges["battery"]?.value
+        tvCvt = gauges["cvt"]?.value
+        tvCvtUnit = gauges["cvt"]?.unit
+        tvRatio = gauges["ratio"]?.value
+        tvPri = gauges["pri"]?.value
+        tvSec = gauges["sec"]?.value
 
         val groups = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
         groups.addView(
-            group(
-                "MOTOR", host.colMuted,
-                listOf(
-                    listOf(rpm.view, speed.view, load.view),
-                    listOf(thr.view, coolant.view, battery.view)
-                ),
-                host.dp(88)
-            ),
+            group("MOTOR", host.colMuted, motor.map { it.view }.chunked(3), host.dp(88)),
             LinearLayout.LayoutParams(0, -2, 3f).apply { rightMargin = host.dp(12) }
         )
         groups.addView(
-            group(
-                "CÂMBIO CVT", host.colAccent,
-                listOf(
-                    listOf(cvt.view, ratio.view),
-                    listOf(pri.view, sec.view)
-                ),
-                host.dp(88)
-            ),
+            group("CÂMBIO CVT", host.colAccent, cvtGroup.map { it.view }.chunked(2), host.dp(88)),
             LinearLayout.LayoutParams(0, -2, 2f)
         )
         content.addView(groups, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(6) })
@@ -257,6 +389,8 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
             root.removeView(it)
             container = null
         }
+        moveFrom = null
+        gauges.clear()
         tvStatus = null
         tvCvt = null
         tvCvtUnit = null
@@ -342,8 +476,12 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         tvBattery?.text = if (live && volts > 0f) String.format(Locale.US, "%.1f", volts) else "--"
 
         val cnt = d?.cvtCounter ?: -1
-        tvInfo?.text = "Contador 2103: " + (if (live && cnt >= 0) cnt.toString() else "--") +
-            " (a confirmar) · polias e relação provisórias"
+        tvInfo?.text = if (moveFrom != null) {
+            "Toque em outro cartão do mesmo grupo para trocar de lugar. Toque no mesmo cartão para cancelar."
+        } else {
+            "Contador 2103: " + (if (live && cnt >= 0) cnt.toString() else "--") +
+                " (a confirmar) · polias e relação provisórias"
+        }
     }
 }
 
