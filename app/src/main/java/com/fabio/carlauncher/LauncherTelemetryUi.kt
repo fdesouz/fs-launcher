@@ -24,6 +24,7 @@ import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 class LauncherTelemetryUi(
     private val host: Activity,
@@ -36,6 +37,7 @@ class LauncherTelemetryUi(
     private val versionTag = "v" + LauncherErrorLog.version(host).substringBefore(" (")
 
     private var tvSpeedVal: TextView? = null
+    private var tvSpeedUnit: TextView? = null
     private var tvRpmVal: TextView? = null
     private var tvLoadVal: TextView? = null
     private var tvThrottleVal: TextView? = null
@@ -225,6 +227,7 @@ class LauncherTelemetryUi(
 
         val cardSpeed = createGaugeCard("Velocidade", "--", "km/h", cardColor, textColor, mutedColor)
         tvSpeedVal = cardSpeed.second
+        tvSpeedUnit = (cardSpeed.first as LinearLayout).getChildAt(2) as TextView
         val cardRpm = createGaugeCard("Rotação", "--", "RPM", cardColor, textColor, mutedColor)
         tvRpmVal = cardRpm.second
         val cardLoad = createGaugeCard("Carga do motor", "--", "%", cardColor, textColor, mutedColor)
@@ -299,6 +302,7 @@ class LauncherTelemetryUi(
             root.removeView(it)
             container = null
             tvSpeedVal = null
+            tvSpeedUnit = null
             tvRpmVal = null
             tvLoadVal = null
             tvThrottleVal = null
@@ -330,7 +334,11 @@ class LauncherTelemetryUi(
             tvCvtRaw?.text = mgr.cvtRaw
             tvDebug?.text = mgr.debugSnapshot()
 
-            if (data.speedKmh >= 0) {
+            val speed = (host as? MainActivity)?.currentSpeed()
+            if (speed != null) {
+                tvSpeedVal?.text = if (speed.kmh >= 0f) speed.kmh.roundToInt().toString() else "--"
+                tvSpeedUnit?.text = if (speed.source.isEmpty()) "km/h" else "km/h · " + speed.source
+            } else if (data.speedKmh >= 0) {
                 tvSpeedVal?.text = data.speedKmh.toString()
             }
             if (data.rpm >= 0) {

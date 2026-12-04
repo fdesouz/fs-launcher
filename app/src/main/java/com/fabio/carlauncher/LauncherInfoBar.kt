@@ -65,6 +65,9 @@ import kotlin.math.sin
 
 // Parte da MainActivity separada em arquivo próprio (funções de extensão).
 
+/** Legenda sob a placa de velocidade: "km/h", "km/h · OBD" ou "km/h · GPS". */
+internal var speedUnitLabel: TextView? = null
+
 // ------------------------------------------------------------------ home
 
 internal fun MainActivity.buildHome() {
@@ -175,17 +178,19 @@ internal fun MainActivity.buildInfoBar(): View {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
         setTextColor(Color.BLACK)
         typeface = selectedTypeface()
-        contentDescription = "Velocidade atual por GPS"
+        contentDescription = "Velocidade atual"
     }
     speedCol.addView(tvSpeed, LinearLayout.LayoutParams(dp(84), dp(84)))
     // fs-speed-unit-fit-0141
-    speedCol.addView(label("km/h", 11f, colMuted).apply {
+    val unitLabel = label("km/h", 11f, colMuted).apply {
         includeFontPadding = true
         gravity = Gravity.CENTER
         setSingleLine(true)
         minimumHeight = dp(18)
         setPadding(0, dp(2), 0, dp(2))
-    }, LinearLayout.LayoutParams(dp(84), -2))
+    }
+    speedUnitLabel = unitLabel
+    speedCol.addView(unitLabel, LinearLayout.LayoutParams(dp(84), -2))
     right.addView(speedCol)
     // placa-click-011b
     tvSpeed.isClickable = true

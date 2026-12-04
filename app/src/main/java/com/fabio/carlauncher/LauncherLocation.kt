@@ -122,28 +122,45 @@ internal fun MainActivity.compass(deg: Float): String {
     return dirs[((deg + 22.5f) / 45f).toInt() % 8]
 }
 
+/** Velocidade exibida e de onde ela veio: "OBD", "GPS" ou "" quando não há dado. */
+internal data class SpeedReading(val kmh: Float, val source: String)
+
+/** Regra única da Home e da Telemetria: OBD2 recente primeiro, GPS como reserva (modo "auto"). */
+internal fun MainActivity.currentSpeed(): SpeedReading {
+    val fresh = gpsFixFresh()
+    val g = gpsLoc
+    val gpsSpeed = if (fresh && g != null && g.hasSpeed()) g.speed * 3.6f else -1f
+
+    val mode = prefs.getString("speed_source_mode", "auto") ?: "auto"
+    val obdData = obdManager?.latestData
+    val obdFresh = obdData != null && obdData.speedKmh >= 0 && (SystemClock.elapsedRealtime() - obdData.timestamp < 2500L)
+    val obdSpeed = if (obdFresh) obdData!!.speedKmh.toFloat() else -1f
+
+    return when (mode) {
+        "gps" -> if (gpsSpeed >= 0f) SpeedReading(gpsSpeed, "GPS") else SpeedReading(-1f, "")
+        "obd" -> if (obdSpeed >= 0f) SpeedReading(obdSpeed, "OBD") else SpeedReading(-1f, "")
+        else -> when {
+            obdSpeed >= 0f -> SpeedReading(obdSpeed, "OBD")
+            gpsSpeed >= 0f -> SpeedReading(gpsSpeed, "GPS")
+            else -> SpeedReading(-1f, "")
+        }
+    }
+}
+
 internal fun MainActivity.updateGpsViews() {
     (tvSpeed as? SpeedPlateView)?.limit = LauncherSpeedSettings.limit(this)
     (tvSpeed as? SpeedPlateView)?.limitMode = LauncherSpeedSettings.mode(this)
     val fresh = gpsFixFresh()
     val g = gpsLoc
-    val gpsSpeed = if (fresh && g != null && g.hasSpeed()) g.speed * 3.6f else -1f
 
-    // Fallback inteligente OBD2 <-> GPS
-    val mode = prefs.getString("speed_source_mode", "auto") ?: "auto"
-    val obdData = obdManager?.latestData
-    val obdFresh = obdData != null && obdData.speedKmh >= 0 && (SystemClock.elapsedRealtime() - obdData.timestamp < 2500L)
-
-    val finalSpeed = when (mode) {
-        "gps" -> gpsSpeed
-        "obd" -> if (obdFresh) obdData!!.speedKmh.toFloat() else -1f
-        else -> if (obdFresh) obdData!!.speedKmh.toFloat() else gpsSpeed
-    }
+    val speed = currentSpeed()
+    val finalSpeed = speed.kmh
 
     tvSpeed.text = if (finalSpeed >= 0f) finalSpeed.roundToInt().toString() else "--"
+    speedUnitLabel?.text = if (speed.source.isEmpty()) "km/h" else "km/h · " + speed.source
 
     if (extrasReady) {
-        extras.sample(finalSpeed, (obdFresh || fresh) && finalSpeed >= 0f)
+        extras.sample(finalSpeed, finalSpeed >= 0f)
         (tvSpeed as? SpeedPlateView)?.exceeded = extras.speedColor(Color.BLACK) != Color.BLACK
     }
 
