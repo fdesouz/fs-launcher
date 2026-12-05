@@ -61,6 +61,19 @@ class LauncherObdManager(private val context: Context) {
     var cvtRaw: String = ""
         private set
 
+    /** Contador que sobe a cada novo bloco CVT lido (para a gravação saber quando há dado novo). */
+    @Volatile
+    var tcmSeq: Long = 0L
+        private set
+
+    @Volatile
+    var lastHex91: String = ""
+        private set
+
+    @Volatile
+    var lastHex03: String = ""
+        private set
+
     private val debugLines = ArrayDeque<String>()
     private val tcmHistory = ArrayDeque<String>()
 
@@ -339,6 +352,9 @@ class LauncherObdManager(private val context: Context) {
                                 " rel=" + (if (ratioNow > 0f) String.format(Locale.US, "%.2f", ratioNow) else "-") +
                                 "\n   2191: " + hex(b91) + "\n   2103: " + hex(b03)
                         )
+                        lastHex91 = hex(b91)
+                        lastHex03 = hex(b03)
+                        tcmSeq++
 
                         sendAndReceive(outStream, inStream, "ATH0")
                         sendAndReceive(outStream, inStream, "ATSH7DF")
