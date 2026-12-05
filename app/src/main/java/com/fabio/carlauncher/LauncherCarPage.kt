@@ -22,11 +22,19 @@ import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
 
-/** Cor do líquido de arrefecimento: azul frio, verde trabalho, âmbar atenção, vermelho acima do recomendado. */
+/** Cor do líquido de arrefecimento: azul aquecendo (abaixo de 80), verde trabalho (80 a 100), âmbar atenção (101 a 110), vermelho acima disso. */
 internal fun coolantTempColor(c: Int): Int = when {
-    c < 70 -> Color.parseColor("#60A5FA")
+    c < 80 -> Color.parseColor("#60A5FA")
     c <= 100 -> Color.parseColor("#4ADE80")
     c <= 110 -> Color.parseColor("#FBBF24")
+    else -> Color.parseColor("#EF4444")
+}
+
+/** Cor do fluido do CVT (estimativa): azul abaixo de 50, verde 50 a 90, âmbar 91 a 105, vermelho acima de 105. */
+internal fun cvtTempColor(c: Int): Int = when {
+    c < 50 -> Color.parseColor("#60A5FA")
+    c <= 90 -> Color.parseColor("#4ADE80")
+    c <= 105 -> Color.parseColor("#FBBF24")
     else -> Color.parseColor("#EF4444")
 }
 
@@ -430,16 +438,9 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         val cvt = d?.cvtFluidTempC ?: -1
         if (live && cvt >= 0) {
             tvCvt?.text = "$cvt°"
-            tvCvt?.setTextColor(
-                when {
-                    cvt < 50 -> Color.parseColor("#60A5FA")
-                    cvt <= 90 -> Color.parseColor("#4ADE80")
-                    cvt <= 110 -> Color.parseColor("#FBBF24")
-                    else -> Color.parseColor("#EF4444")
-                }
-            )
+            tvCvt?.setTextColor(cvtTempColor(cvt))
             tvCvtUnit?.text = when {
-                cvt > 110 -> "°C · muito quente"
+                cvt > 105 -> "°C · muito quente"
                 cvt > 90 -> "°C · quente"
                 else -> "°C"
             }

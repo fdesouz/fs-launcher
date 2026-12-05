@@ -360,13 +360,7 @@ class LauncherTelemetryUi(
 
             if (data.cvtFluidTempC >= 0) {
                 tvCvtTempVal?.text = "${data.cvtFluidTempC}°"
-                val tempColor = when {
-                    data.cvtFluidTempC < 50 -> Color.parseColor("#60A5FA")
-                    data.cvtFluidTempC <= 90 -> Color.parseColor("#4ADE80")
-                    data.cvtFluidTempC <= 110 -> Color.parseColor("#FBBF24")
-                    else -> Color.parseColor("#EF4444")
-                }
-                tvCvtTempVal?.setTextColor(tempColor)
+                tvCvtTempVal?.setTextColor(cvtTempColor(data.cvtFluidTempC))
             }
 
             tvRatioVal?.text = if (data.ratio > 0f) String.format(Locale.US, "%.2f", data.ratio) else "--"
