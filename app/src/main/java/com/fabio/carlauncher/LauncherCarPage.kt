@@ -48,6 +48,7 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
     private val versionTag = "v" + LauncherErrorLog.version(host).substringBefore(" (")
 
     private var tvStatus: TextView? = null
+    private var tvRec: TextView? = null
     private var tvCvt: TextView? = null
     private var tvCvtUnit: TextView? = null
     private var tvRatio: TextView? = null
@@ -360,12 +361,15 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
             ),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(8) }
         )
+        val recChip = chip("● Gravar dados") { LauncherRecordService.toggle(host, host.obdManager) }
+        tvRec = recChip as? TextView
         content.addView(
             row(
                 listOf(
                     chip("Scanner OBD2") { host.showObdMenu() },
                     chip("Sistema e diagnóstico") { host.showSystemMenu() },
-                    chip("Registro de erros") { host.showErrorLog() }
+                    chip("Registro de erros") { host.showErrorLog() },
+                    recChip
                 ),
                 host.dp(48)
             ),
@@ -392,6 +396,7 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         moveFrom = null
         gauges.clear()
         tvStatus = null
+        tvRec = null
         tvCvt = null
         tvCvtUnit = null
         tvRatio = null
@@ -418,7 +423,9 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
             LauncherObdManager.ConnectionState.ERROR -> "OBD2 com erro"
             else -> "OBD2 desconectado"
         }
-        tvStatus?.text = statusText + "\n" + versionTag
+        val rec = LauncherRecordService.live
+        tvStatus?.text = statusText + "\n" + versionTag + (if (rec) " · ● REC" else "")
+        tvRec?.text = if (rec) "■ Parar gravação" else "● Gravar dados"
 
         val cvt = d?.cvtFluidTempC ?: -1
         if (live && cvt >= 0) {

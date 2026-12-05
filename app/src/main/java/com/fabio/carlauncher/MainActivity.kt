@@ -84,6 +84,7 @@ class MainActivity : Activity() {
     internal lateinit var nightDimmer: LauncherNightDimmer
     internal lateinit var extras: LauncherExtras
     internal var obdManager: LauncherObdManager? = null
+    internal val obdCallback: (LauncherObdManager.TelemetryData) -> Unit = { updateGpsViews() }
     internal lateinit var telemetryUi: LauncherTelemetryUi
     internal var carPage: LauncherCarPage? = null
     internal var swipeX = 0f
@@ -231,8 +232,8 @@ class MainActivity : Activity() {
         telemetryUi = LauncherTelemetryUi(this, root, { obdManager }, { isNight })
         carPage = LauncherCarPage(this, root)
 
-        obdManager = LauncherObdManager(this).apply {
-            onDataUpdated = { updateGpsViews() }
+        obdManager = LauncherObdHolder.get(this).apply {
+            onDataUpdated = obdCallback
         }
 
         setContentView(root)
@@ -260,6 +261,7 @@ class MainActivity : Activity() {
             requestPermissions(perms.toTypedArray(), 1)
         }
         startLocation()
+        LauncherObdHolder.uiVisible = true
         obdManager?.start()
         pollSessions()
         carPage?.resume()
@@ -272,7 +274,8 @@ class MainActivity : Activity() {
         if (::radarUi.isInitialized) radarUi.pause()
         if (::extras.isInitialized) extras.pause()
         carPage?.pause()
-        obdManager?.stop()
+        LauncherObdHolder.uiVisible = false
+        if (!LauncherRecordService.live) obdManager?.stop()
         handler.removeCallbacks(ticker)
         stopLocation()
         stopMedia()
@@ -295,7 +298,8 @@ class MainActivity : Activity() {
         if (::nightDimmer.isInitialized) nightDimmer.destroy()
         if (::radarUi.isInitialized) radarUi.destroy()
         carPage?.pause()
-        obdManager?.stop()
+        if (obdManager?.onDataUpdated === obdCallback) obdManager?.onDataUpdated = null
+        if (!LauncherRecordService.live) obdManager?.stop()
         handler.removeCallbacks(ticker)
         super.onDestroy()
     }
