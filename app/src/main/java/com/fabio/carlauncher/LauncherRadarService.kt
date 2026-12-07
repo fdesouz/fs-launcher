@@ -130,6 +130,10 @@ object LauncherRadarAudio {
 class LauncherRadarService : Service(), LocationListener {
     companion object {
         const val STOP = "com.fabio.carlauncher.STOP_RADARS"
+        private const val MONITOR_CHANNEL = "launcher_radar_monitor"
+        private const val ALERT_CHANNEL = "launcher_radar_alert"
+        private const val MONITOR_NOTIFICATION_ID = 910
+        private const val ALERT_NOTIFICATION_ID = 912
         @Volatile var running = false
         @Volatile var event: LauncherRadarEvent? = null
         @Volatile var eventAt = 0L
@@ -150,19 +154,25 @@ class LauncherRadarService : Service(), LocationListener {
             stopSelf(); return START_NOT_STICKY
         }
         try {
-            val channel = "launcher_radar_monitor"
             val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            if(Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channel, "Alertas de pontos cadastrados", NotificationManager.IMPORTANCE_LOW))
+            if(Build.VERSION.SDK_INT >= 26) {
+                manager.createNotificationChannel(NotificationChannel(MONITOR_CHANNEL, "Alertas de pontos cadastrados", NotificationManager.IMPORTANCE_LOW))
+                val alert = NotificationChannel(ALERT_CHANNEL, "Aviso de radar à frente", NotificationManager.IMPORTANCE_HIGH).apply {
+                    enableVibration(true)
+                    setSound(null, null)
+                }
+                manager.createNotificationChannel(alert)
+            }
             val flagsPi = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val open = PendingIntent.getActivity(this, 910, Intent(this, MainActivity::class.java), flagsPi)
             val stop = PendingIntent.getService(this, 911, Intent(this, LauncherRadarService::class.java).setAction(STOP), flagsPi)
-            val builder = if(Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channel) else Notification.Builder(this)
+            val builder = if(Build.VERSION.SDK_INT >= 26) Notification.Builder(this, MONITOR_CHANNEL) else Notification.Builder(this)
             val n = builder.setSmallIcon(android.R.drawable.ic_menu_mylocation)
                 .setContentTitle("Alertas de radares ativos")
                 .setContentText("GPS e base local. Não detecta radares em operação.")
                 .setContentIntent(open).setOngoing(true)
                 .addAction(Notification.Action.Builder(null, "Parar", stop).build()).build()
-            LauncherForeground.promote(this,910,n)
+            LauncherForeground.promote(this, MONITOR_NOTIFICATION_ID, n)
             promoted = true
             if(!p.getBoolean("enabled",false) || !p.getBoolean("mapping_confirmed",false)) { stopSelf();return START_NOT_STICKY }
             running = true; lastFixAt = 0L; event = null
@@ -189,7 +199,7 @@ class LauncherRadarService : Service(), LocationListener {
     private fun failure(e: Exception) {
         android.widget.Toast.makeText(this, "Monitor não iniciado: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
         LauncherRadarStore.prefs(this).edit().putBoolean("enabled",false).apply()
-        LauncherForeground.failAndStop(this,910,promoted,e)
+        LauncherForeground.failAndStop(this, MONITOR_NOTIFICATION_ID, promoted, e)
     }
     override fun onLocationChanged(location: Location) {
         if(!LauncherRadarStore.prefs(this).getBoolean("enabled", false)) { stopSelf(); return }
@@ -202,18 +212,93 @@ class LauncherRadarService : Service(), LocationListener {
         val p = result.point
         val limit = if(p.speed > 0) " · ${p.speed} km/h cadastrados" else ""
         val text = "${LauncherRadarStore.categoryName(LauncherRadarStore.category(this,p.type))} · ${result.meters} m$limit"
-        // Reuse the ongoing notification: visual information is available even with another app open.
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        val open = PendingIntent.getActivity(this, 910, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 911, Intent(this, LauncherRadarService::class.java).setAction(STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val b = if(Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "launcher_radar_monitor") else Notification.Builder(this)
-        try { nm.notify(910, b.setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentTitle("Ponto cadastrado à frente").setContentText(text).setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null,"Parar",stop).build()).build()) } catch(_:Exception) { }
+        showRadarAlert(text)
+        updateMonitorNotification(text)
     }
+
+    private fun showRadarAlert(text: String) {
+        try {
+            val open = PendingIntent.getActivity(
+                this,
+                910,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(this, ALERT_CHANNEL)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this).apply { setDefaults(Notification.DEFAULT_ALL) }
+            }
+            val notification = builder
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle("Radar à frente")
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setContentIntent(open)
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setAutoCancel(true)
+                .build()
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(ALERT_NOTIFICATION_ID, notification)
+            h.removeCallbacks(dismissAlert)
+            h.postDelayed(dismissAlert, 15_000L)
+        } catch (e: Exception) {
+            LauncherErrorLog.record(this, "Notificação de radar", e)
+        }
+    }
+
+    private val dismissAlert = Runnable {
+        try {
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                .cancel(ALERT_NOTIFICATION_ID)
+        } catch (_: Exception) { }
+    }
+
+    private fun updateMonitorNotification(text: String) {
+        try {
+            val open = PendingIntent.getActivity(
+                this,
+                910,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val stop = PendingIntent.getService(
+                this,
+                911,
+                Intent(this, LauncherRadarService::class.java).setAction(STOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(this, MONITOR_CHANNEL)
+            } else {
+                Notification.Builder(this)
+            }
+            val notification = builder
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setContentTitle("Ponto cadastrado à frente")
+                .setContentText(text)
+                .setContentIntent(open)
+                .setOngoing(true)
+                .addAction(Notification.Action.Builder(null, "Parar", stop).build())
+                .build()
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(MONITOR_NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            LauncherErrorLog.record(this, "Atualização da notificação do monitor", e)
+        }
+    }
+
     override fun onProviderEnabled(provider: String) { }
     override fun onProviderDisabled(provider: String) { lastFixAt = 0L }
     @Suppress("DEPRECATION") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) { }
     override fun onDestroy() {
         alive=false; running=false; lastFixAt=0L
+        h.removeCallbacks(dismissAlert)
+        try {
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                .cancel(ALERT_NOTIFICATION_ID)
+        } catch (_: Exception) { }
         try { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(this) } catch(_:Exception) { }
         LauncherRadarAudio.stop(); stopForeground(true); super.onDestroy()
     }
