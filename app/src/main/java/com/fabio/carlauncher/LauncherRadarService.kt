@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.SoundPool
 import android.media.AudioAttributes
 import android.os.*
+import android.provider.Settings
 
 object LauncherRadarAudio {
     private val h = Handler(Looper.getMainLooper())
@@ -45,7 +46,7 @@ object LauncherRadarAudio {
         if (pool != null) return true
         return try {
             val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
             val created = SoundPool.Builder().setMaxStreams(1).setAudioAttributes(attrs).build()
@@ -159,7 +160,7 @@ class LauncherRadarService : Service(), LocationListener {
                 manager.createNotificationChannel(NotificationChannel(MONITOR_CHANNEL, "Alertas de pontos cadastrados", NotificationManager.IMPORTANCE_LOW))
                 val alert = NotificationChannel(ALERT_CHANNEL, "Aviso de radar à frente", NotificationManager.IMPORTANCE_HIGH).apply {
                     enableVibration(true)
-                    setSound(null, null)
+                    setSound(Settings.System.DEFAULT_NOTIFICATION_URI, null)
                 }
                 manager.createNotificationChannel(alert)
             }

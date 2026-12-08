@@ -63,6 +63,7 @@ class LauncherExtras(private val host: Activity, private val root: FrameLayout, 
         else if (stationaryAt == 0L) stationaryAt = now
         val limit = LauncherSpeedSettings.limit(host)
         val mode = LauncherSpeedSettings.mode(host)
+        LauncherSpeedAlert.check(host, speed, limit)
         val changed = limit != lastAlertLimit || mode != lastAlertMode
         if (limit !in 20..250) alerted = false
         else if (changed) alerted = speed > limit
@@ -130,7 +131,7 @@ class LauncherExtras(private val host: Activity, private val root: FrameLayout, 
             .setView(edit).setPositiveButton("Salvar", null).setNegativeButton("Cancelar", null).create()
         d.setOnShowListener {
             d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val value = edit.text.toString().toIntOrNull()
+                val value = edit.text.toString().toIntOrNull() ?: 0
                 if (value == null || (value != 0 && value !in 20..250)) edit.error = "Use 0 ou 20 a 250"
                 else {
                     LauncherSpeedSettings.setManual(host, value)
@@ -145,17 +146,40 @@ class LauncherExtras(private val host: Activity, private val root: FrameLayout, 
     private fun refreshSpeedAlert() {
         sample(lastSpeed, validAt > 0L && SystemClock.elapsedRealtime() - validAt <= 5000L)
     }
+    private fun overspeedSoundMenu() {
+        val on = LauncherSpeedAlert.enabled(host)
+        dialog().setTitle("Som do excesso")
+            .setMessage("Bipe quando a velocidade ficar acima do limite mais o excedente escolhido. Repete no máximo a cada 15 segundos enquanto continuar acima.")
+            .setSingleChoiceItems(arrayOf("Ligado", "Desligado"), if (on) 0 else 1) { d, which ->
+                d.dismiss()
+                LauncherSpeedAlert.setEnabled(host, which == 0)
+                toast("Som do excesso ${if (which == 0) "ligado" else "desligado"}.")
+            }.setNegativeButton("Cancelar", null).show()
+    }
+    private fun overspeedMarginMenu() {
+        val current = LauncherSpeedAlert.margin(host)
+        val values = intArrayOf(5, 10, 15, 20)
+        val labels = values.map { "$it km/h acima do limite" }.toTypedArray()
+        dialog().setTitle("Excedente do bipe")
+            .setSingleChoiceItems(labels, values.indexOf(current).coerceAtLeast(0)) { d, which ->
+                d.dismiss()
+                LauncherSpeedAlert.setMargin(host, values[which])
+                toast("O bipe passará a soar a partir de ${values[which]} km/h acima do limite.")
+            }.setNegativeButton("Cancelar", null).show()
+    }
     fun showSettings() {
-        val options = arrayOf("Viagem GPS / consumo", "Alerta de velocidade", "Consumo de referência (km/l)", "Preço do combustível (R$/l)", "Média do computador de bordo (km/l)", "Papel de parede", "Modo estacionado")
+        val options = arrayOf("Viagem GPS / consumo", "Alerta de velocidade", "Som do excesso: " + (if (LauncherSpeedAlert.enabled(host)) "ligado" else "desligado"), "Excedente do bipe: ${LauncherSpeedAlert.margin(host)} km/h", "Consumo de referência (km/l)", "Preço do combustível (R$/l)", "Média do computador de bordo (km/l)", "Papel de parede", "Modo estacionado")
         dialog().setTitle("Viagem e personalização").setItems(options) { _, i ->
             when (i) {
                 0 -> showTrip()
                 1 -> speedSettings()
-                2 -> askNumber("Referência em km/l (não é medição)", prefs.getFloat("reference_kml", 10f).toString(), 1.0, 50.0) { prefs.edit().putFloat("reference_kml", it.toFloat()).apply() }
-                3 -> askNumber("Preço por litro", prefs.getFloat("fuel_price", 0f).toString(), 0.0, 50.0) { prefs.edit().putFloat("fuel_price", it.toFloat()).apply() }
-                4 -> askNumber("Média do carro: informe manualmente", prefs.getFloat("board_kml", 0f).toString(), 0.0, 50.0) { prefs.edit().putFloat("board_kml", it.toFloat()).apply() }
-                5 -> wallpaperMenu()
-                6 -> dialog().setTitle("Modo estacionado — opcional").setItems(arrayOf("Desativado", "Após 3 minutos", "Após 5 minutos", "Após 10 minutos")) { _, which ->
+                2 -> overspeedSoundMenu()
+                3 -> overspeedMarginMenu()
+                4 -> askNumber("Referência em km/l (não é medição)", prefs.getFloat("reference_kml", 10f).toString(), 1.0, 50.0) { prefs.edit().putFloat("reference_kml", it.toFloat()).apply() }
+                5 -> askNumber("Preço por litro", prefs.getFloat("fuel_price", 0f).toString(), 0.0, 50.0) { prefs.edit().putFloat("fuel_price", it.toFloat()).apply() }
+                6 -> askNumber("Média do carro: informe manualmente", prefs.getFloat("board_kml", 0f).toString(), 0.0, 50.0) { prefs.edit().putFloat("board_kml", it.toFloat()).apply() }
+                7 -> wallpaperMenu()
+                8 -> dialog().setTitle("Modo estacionado — opcional").setItems(arrayOf("Desativado", "Após 3 minutos", "Após 5 minutos", "Após 10 minutos")) { _, which ->
                     prefs.edit().putBoolean("park_enabled", which != 0).putInt("park_minutes", intArrayOf(5, 3, 5, 10)[which]).apply()
                     interaction()
                 }.show()
@@ -170,7 +194,7 @@ class LauncherExtras(private val host: Activity, private val root: FrameLayout, 
         val ref = prefs.getFloat("reference_kml", 10f).coerceAtLeast(1f)
         val liters = distance / ref
         val board = prefs.getFloat("board_kml", 0f)
-        fun time(ms: Long): String { val secs = ms / 1000; return String.format(Locale.US, "%02d:%02d:%02d", secs / 3600, secs / 60 % 60, secs % 60) }
+        fun time(ms: Long): String { val secs = ms / 1000; return String.format(Locale("pt", "BR"), "%02d:%02d:%02d", secs / 3600, secs / 60 % 60, secs % 60) }
         val text = buildString {
             append(if (LauncherTripService.live) "EM REGISTRO\n" else "PAUSADA\n")
             append(String.format(Locale("pt", "BR"), "Distância GPS estimada: %.2f km\n", distance))
@@ -225,7 +249,7 @@ class LauncherExtras(private val host: Activity, private val root: FrameLayout, 
         try {
             val data = host.contentResolver.openInputStream(uri)?.use { stream ->
                 val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
-                while (true) { val n = stream.read(buf); if (n < 0) break; require(out.size() + n <= 12*1024*1024) { "Imagem maior que 12 MB" }; out.write(buf, 0, n) }; out.toByteArray()
+                while (true) { val n = stream.read(buf);if(n<0)break; require(out.size()+n<=12*1024*1024) { "Imagem maior que 12 MB" }; out.write(buf, 0, n) }; out.toByteArray()
             } ?: error("Imagem indisponível")
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, options)
