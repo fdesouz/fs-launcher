@@ -36,6 +36,7 @@ class LauncherTelemetryUi(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val versionTag = "v" + LauncherErrorLog.version(host).substringBefore(" (")
 
+    private var tvSpeedTitle: TextView? = null
     private var tvSpeedVal: TextView? = null
     private var tvSpeedUnit: TextView? = null
     private var tvRpmVal: TextView? = null
@@ -227,6 +228,7 @@ class LauncherTelemetryUi(
 
         val cardSpeed = createGaugeCard("Velocidade", "--", "km/h", cardColor, textColor, mutedColor)
         tvSpeedVal = cardSpeed.second
+        tvSpeedTitle = (cardSpeed.first as LinearLayout).getChildAt(0) as TextView
         tvSpeedUnit = (cardSpeed.first as LinearLayout).getChildAt(2) as TextView
         val cardRpm = createGaugeCard("Rotação", "--", "RPM", cardColor, textColor, mutedColor)
         tvRpmVal = cardRpm.second
@@ -301,6 +303,7 @@ class LauncherTelemetryUi(
         container?.let {
             root.removeView(it)
             container = null
+            tvSpeedTitle = null
             tvSpeedVal = null
             tvSpeedUnit = null
             tvRpmVal = null
@@ -338,8 +341,10 @@ class LauncherTelemetryUi(
             if (speed != null) {
                 tvSpeedVal?.text = if (speed.kmh >= 0f) speed.kmh.roundToInt().toString() else "--"
                 tvSpeedUnit?.text = if (speed.source.isEmpty()) "km/h" else "km/h · " + speed.source
+                tvSpeedTitle?.text = if (speed.source.isEmpty()) "Velocidade" else "Velocidade · " + speed.source
             } else if (data.speedKmh >= 0) {
                 tvSpeedVal?.text = data.speedKmh.toString()
+                tvSpeedTitle?.text = "Velocidade · OBD"
             }
             if (data.rpm >= 0) {
                 tvRpmVal?.text = data.rpm.toString()

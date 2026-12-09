@@ -34,6 +34,7 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
                 shown=e.serial; showEvent(e)
             }
             if(banner!=null && SystemClock.elapsedRealtime()-bannerAt>10000L) hide()
+            LauncherGpsMonitor.autoStart(host,false)
             h.postDelayed(this,500L)
         }
     }
@@ -63,9 +64,30 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
         banner=row; bannerAt=SystemClock.elapsedRealtime()
     }
     private var previewCategory="fixed"
+    private fun monitorHeader(): View {
+        val day=!night()
+        val main=if(day) Color.parseColor("#161B22") else Color.WHITE
+        val muted=if(day) Color.parseColor("#556070") else Color.parseColor("#A9B1BC")
+        val status=TextView(host).apply { text=LauncherGpsMonitor.status(host); textSize=14f; setTextColor(muted) }
+        val labels=LinearLayout(host).apply {
+            orientation=LinearLayout.VERTICAL
+            addView(TextView(host).apply { text="Radares · Monitor GPS"; textSize=20f; setTextColor(main) })
+            addView(status)
+        }
+        val toggle=Switch(host).apply {
+            isChecked=LauncherGpsMonitor.isOn(host)
+            setOnCheckedChangeListener { _, on -> setMonitor(on); status.text=LauncherGpsMonitor.status(host) }
+        }
+        return LinearLayout(host).apply {
+            orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(24),dp(18),dp(24),dp(10))
+            addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+            addView(toggle)
+        }
+    }
     fun showMenu() {
-        val options=arrayOf("Prévia dos ícones e bipes", "Importar TXT iGO", "Conferir categorias TYPE", "Confirmar categorias conferidas", "Ativar monitor GPS", "Parar monitor", "Distâncias dos avisos", "Som: "+(if(prefs.getBoolean("sound",true)) "ligado" else "desligado"), "Intensidade do bipe", "Informações da base", "Remover base", "Perfil MapaRadar Primo", "Categorias com aviso")
-        dialog().setTitle("Radares — experimental").setItems(options){_,i->
+        val options=arrayOf("Prévia dos ícones e bipes", "Importar TXT iGO", "Conferir categorias TYPE", "Confirmar categorias conferidas", "Distâncias dos avisos", "Som: "+(if(prefs.getBoolean("sound",true)) "ligado" else "desligado"), "Intensidade do bipe", "Informações da base", "Remover base", "Perfil MapaRadar Primo", "Categorias com aviso")
+        dialog().setCustomTitle(monitorHeader()).setItems(options){_,i->
             when(i) {
                 0->previewMenu()
                 1->pickFile()
@@ -73,19 +95,29 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
                 3-> {
                     if(!LauncherRadarStore.file(host).isFile) toast("Importe a base primeiro.")
                     else dialog().setTitle("Categorias conferidas?").setMessage("Confirme só depois de verificar os códigos TYPE da sua exportação. Pontos sem classificação terão aviso genérico. Confira o resumo antes de ativar. A importação não confirma que os pontos estão atualizados.")
-                        .setPositiveButton("Confirmar"){_,_->prefs.edit().putBoolean("mapping_confirmed",true).apply()}.setNegativeButton("Cancelar",null).show()
+                        .setPositiveButton("Confirmar"){_,_->prefs.edit().putBoolean("mapping_confirmed",true).apply();LauncherGpsMonitor.autoStart(host,true)}.setNegativeButton("Cancelar",null).show()
                 }
-                4->start()
-                5->{prefs.edit().putBoolean("enabled",false).apply(); host.stopService(Intent(host,LauncherRadarService::class.java)); hide()}
-                6->distanceDialog()
-                7->prefs.edit().putBoolean("sound",!prefs.getBoolean("sound",true)).apply()
-                8->number("Intensidade relativa: 10 a 100",prefs.getInt("volume",60),10,100){prefs.edit().putInt("volume",it).apply()}
-                9->dialog().setTitle("Base e monitor").setMessage("Pontos: ${prefs.getInt("point_count",0)}\nImportada: ${if(prefs.getLong("imported_at",0)>0) Date(prefs.getLong("imported_at",0)).toString() else "não importada"}\nMonitor em execução: ${LauncherRadarService.running}\nGPS recente: ${LauncherRadarService.lastFixAt>0 && SystemClock.elapsedRealtime()-LauncherRadarService.lastFixAt<5000L}\nNão detecta fiscalização móvel em operação.").setPositiveButton("OK",null).show()
-                11->primoProfile()
-                12->categorySwitches()
-                10->dialog().setTitle("Remover base?").setPositiveButton("Remover"){_,_->host.stopService(Intent(host,LauncherRadarService::class.java)); LauncherRadarStore.file(host).delete(); prefs.edit().clear().apply(); hide()}.setNegativeButton("Cancelar",null).show()
+                4->distanceDialog()
+                5->prefs.edit().putBoolean("sound",!prefs.getBoolean("sound",true)).apply()
+                6->number("Intensidade relativa: 10 a 100",prefs.getInt("volume",60),10,100){prefs.edit().putInt("volume",it).apply()}
+                7->dialog().setTitle("Base e monitor").setMessage("Pontos: ${prefs.getInt("point_count",0)}\nImportada: ${if(prefs.getLong("imported_at",0)>0) Date(prefs.getLong("imported_at",0)).toString() else "não importada"}\nMonitor GPS: ${LauncherGpsMonitor.status(host)}\nGPS recente: ${LauncherRadarService.lastFixAt>0 && SystemClock.elapsedRealtime()-LauncherRadarService.lastFixAt<5000L}\nNão detecta fiscalização móvel em operação.").setPositiveButton("OK",null).show()
+                9->primoProfile()
+                10->categorySwitches()
+                8->dialog().setTitle("Remover base?").setPositiveButton("Remover"){_,_->host.stopService(Intent(host,LauncherRadarService::class.java)); LauncherRadarStore.file(host).delete(); prefs.edit().clear().apply(); hide()}.setNegativeButton("Cancelar",null).show()
             }
         }.show()
+    }
+    private fun setMonitor(on:Boolean) {
+        if(!on) {
+            LauncherGpsMonitor.setOn(host,false)
+            prefs.edit().putBoolean("enabled",false).apply()
+            host.stopService(Intent(host,LauncherRadarService::class.java))
+            hide()
+            toast("Monitor GPS desligado: sem avisos de radar nem limite automático por radar.")
+        } else {
+            LauncherGpsMonitor.setOn(host,true)
+            start()
+        }
     }
     private fun categorySwitches() {
         if(LauncherRadarService.running) { toast("Pare o monitor antes de alterar categorias."); return }
@@ -119,8 +151,8 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
     }
     private fun confirmMapping() {
         dialog().setTitle("Conferência do perfil")
-            .setMessage("Você conferiu as categorias? Confirme para liberar a ativação manual do monitor. Você pode desligar lombadas, pedágios e outras categorias em Categorias com aviso.")
-            .setPositiveButton("Confirmar categorias") { _, _ -> prefs.edit().putBoolean("mapping_confirmed", true).apply() }
+            .setMessage("Você conferiu as categorias? Confirme para liberar o Monitor GPS. Você pode desligar lombadas, pedágios e outras categorias em Categorias com aviso.")
+            .setPositiveButton("Confirmar categorias") { _, _ -> prefs.edit().putBoolean("mapping_confirmed", true).apply(); LauncherGpsMonitor.autoStart(host,true) }
             .setNegativeButton("Conferir depois", null).show()
     }
     private fun previewMenu() {
@@ -199,9 +231,9 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
     }
     private fun start() {
         if(!LauncherRadarStore.file(host).isFile || !prefs.getBoolean("mapping_confirmed",false)){toast("Importe a base e confirme os códigos TYPE antes de ativar.");return}
-        if(host.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){host.requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),761);toast("Conceda GPS preciso e toque em Ativar novamente.");return}
+        if(host.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){host.requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),761);toast("Conceda GPS preciso e ligue o Monitor GPS novamente.");return}
         if(Build.VERSION.SDK_INT>=33 && host.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED && !prefs.getBoolean("notified",false)){
-            prefs.edit().putBoolean("notified",true).apply();host.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),762);toast("Confira a notificação e toque em Ativar novamente.");return
+            prefs.edit().putBoolean("notified",true).apply();host.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),762);toast("Confira a notificação e ligue o Monitor GPS novamente.");return
         }
         val issue=LauncherForeground.preflight(host)
         if(issue!=null){toast(issue);return}
