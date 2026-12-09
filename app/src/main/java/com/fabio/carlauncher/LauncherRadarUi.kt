@@ -64,14 +64,14 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
         banner=row; bannerAt=SystemClock.elapsedRealtime()
     }
     private var previewCategory="fixed"
-    private fun monitorHeader(): View {
+    fun monitorHeader(): View {
         val day=!night()
         val main=if(day) Color.parseColor("#161B22") else Color.WHITE
         val muted=if(day) Color.parseColor("#556070") else Color.parseColor("#A9B1BC")
         val status=TextView(host).apply { text=LauncherGpsMonitor.status(host); textSize=14f; setTextColor(muted) }
         val labels=LinearLayout(host).apply {
             orientation=LinearLayout.VERTICAL
-            addView(TextView(host).apply { text="Radares · Monitor GPS"; textSize=20f; setTextColor(main) })
+            addView(TextView(host).apply { text="Monitor GPS"; textSize=20f; setTextColor(main) })
             addView(status)
         }
         val toggle=Switch(host).apply {
@@ -87,7 +87,7 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
     }
     fun showMenu() {
         val options=arrayOf("Prévia dos ícones e bipes", "Importar TXT iGO", "Conferir categorias TYPE", "Confirmar categorias conferidas", "Distâncias dos avisos", "Som: "+(if(prefs.getBoolean("sound",true)) "ligado" else "desligado"), "Intensidade do bipe", "Informações da base", "Remover base", "Perfil MapaRadar Primo", "Categorias com aviso")
-        dialog().setCustomTitle(monitorHeader()).setItems(options){_,i->
+        dialog().setTitle("Base de radares — experimental").setItems(options){_,i->
             when(i) {
                 0->previewMenu()
                 1->pickFile()

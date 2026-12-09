@@ -1,67 +1,13 @@
 package com.fabio.carlauncher
 
-import android.Manifest
-import android.app.Activity
-import android.app.AlertDialog
-import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
-import android.content.pm.PackageManager
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
-import android.location.Geocoder
-import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
-import android.media.AudioManager
-import android.media.MediaMetadata
-import android.media.session.MediaController
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
-import android.net.Uri
 import android.os.Build
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
-import android.provider.Settings
-import android.service.notification.NotificationListenerService
-import android.text.InputType
-import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
-import android.widget.BaseAdapter
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.GridView
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextClock
 import android.widget.TextView
-import android.widget.Toast
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.Calendar
-import java.util.Locale
-import kotlin.math.cos
-import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlin.math.sin
 
 // Parte da MainActivity separada em arquivo próprio (funções de extensão).
 
@@ -98,10 +44,12 @@ internal fun MainActivity.applyTypography(view: View) {
 }
 
 internal fun MainActivity.showAppearance() {
-    val names = arrayOf("Tema claro/escuro", "Fonte", "Peso da fonte", "Tamanho dos textos", "Ícones e informações", "Escurecimento extra")
+    val names = arrayOf("Tema claro/escuro", "Fonte", "Peso da fonte", "Tamanho dos textos", "Ícones e informações", "Escurecimento extra", "Papel de parede", "Modo estacionado")
     newDialog().setTitle("Aparência").setItems(names) { _, i ->
         when (i) {
             5 -> nightDimmer.showSettings()
+            6 -> showWallpaperMenu()
+            7 -> showParkMenu()
             0 -> showThemeChooser()
             1 -> showFontChoices()
             2 -> newDialog().setTitle("Peso da fonte")
