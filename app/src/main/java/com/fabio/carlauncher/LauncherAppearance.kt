@@ -44,36 +44,42 @@ internal fun MainActivity.applyTypography(view: View) {
 }
 
 internal fun MainActivity.showAppearance() {
-    val names = arrayOf("Tema claro/escuro", "Fonte", "Peso da fonte", "Tamanho dos textos", "Ícones e informações", "Escurecimento extra", "Papel de parede", "Modo estacionado")
-    newDialog().setTitle("Aparência").setItems(names) { _, i ->
-        when (i) {
-            5 -> nightDimmer.showSettings()
-            6 -> showWallpaperMenu()
-            7 -> showParkMenu()
-            0 -> showThemeChooser()
-            1 -> showFontChoices()
-            2 -> newDialog().setTitle("Peso da fonte")
+    var changed = false
+    val rows = listOf(
+        LauncherRows.nav(this, isNight, "Tema claro/escuro", themeLabel()) { showThemeChooser() },
+        LauncherRows.nav(this, isNight, "Fonte") { showFontChoices() },
+        LauncherRows.nav(this, isNight, "Peso da fonte") {
+            newDialog().setTitle("Peso da fonte")
                 .setItems(arrayOf("Regular", "Médio", "Negrito")) { _, choice ->
                     prefs.edit().putInt("ui_weight", intArrayOf(400, 500, 700)[choice]).apply(); recreate()
                 }.show()
-            3 -> newDialog().setTitle("Tamanho dos textos")
+        },
+        LauncherRows.nav(this, isNight, "Tamanho dos textos") {
+            newDialog().setTitle("Tamanho dos textos")
                 .setItems(arrayOf("Compacto", "Padrão", "Grande")) { _, choice ->
                     prefs.edit().putFloat("ui_scale", floatArrayOf(0.9f, 1f, 1.1f)[choice]).apply(); recreate()
                 }.show()
-            4 -> {
-                val keys = arrayOf("ui_app_icons", "ui_dock_labels")
-                val checked = booleanArrayOf(prefs.getBoolean(keys[0], false), prefs.getBoolean(keys[1], true))
-                newDialog().setTitle("Ícones e informações")
-                    .setMultiChoiceItems(arrayOf("Usar ícones dos apps", "Nomes no dock"), checked) { _, index, enabled ->
-                        checked[index] = enabled
-                    }.setPositiveButton("Aplicar") { _, _ ->
-                        val edit = prefs.edit()
-                        keys.forEachIndexed { index, key -> edit.putBoolean(key, checked[index]) }
-                        edit.apply(); recreate()
-                    }.setNegativeButton("Cancelar", null).show()
-            }
-        }
-    }.show()
+        },
+        LauncherRows.toggle(this, isNight, "Usar ícones dos apps", null, prefs.getBoolean("ui_app_icons", false)) { on ->
+            prefs.edit().putBoolean("ui_app_icons", on).apply()
+            changed = true
+            null
+        },
+        LauncherRows.toggle(this, isNight, "Nomes no dock", null, prefs.getBoolean("ui_dock_labels", true)) { on ->
+            prefs.edit().putBoolean("ui_dock_labels", on).apply()
+            changed = true
+            null
+        },
+        LauncherRows.nav(this, isNight, "Escurecimento extra") { nightDimmer.showSettings() },
+        LauncherRows.nav(this, isNight, "Papel de parede") { showWallpaperMenu() },
+        LauncherRows.toggle(this, isNight, "Modo estacionado", "Relógio grande com o carro parado", extras.prefs.getBoolean("park_enabled", false)) { on ->
+            extras.prefs.edit().putBoolean("park_enabled", on).apply()
+            extras.interaction()
+            null
+        },
+        LauncherRows.nav(this, isNight, "Tempo do modo estacionado", "${extras.prefs.getInt("park_minutes", 5)} minutos") { showParkTimeMenu() }
+    )
+    LauncherRows.show(this, isNight, "Aparência", null, rows) { if (changed) recreate() }
 }
 
 internal fun MainActivity.fontFile(slot: String) = java.io.File(filesDir, "launcher_fonts/$slot.ttf")

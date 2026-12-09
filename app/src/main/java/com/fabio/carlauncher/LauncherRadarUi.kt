@@ -86,7 +86,7 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
         }
     }
     fun showMenu() {
-        val options=arrayOf("Prévia dos ícones e bipes", "Importar TXT iGO", "Conferir categorias TYPE", "Confirmar categorias conferidas", "Distâncias dos avisos", "Som: "+(if(prefs.getBoolean("sound",true)) "ligado" else "desligado"), "Intensidade do bipe", "Informações da base", "Remover base", "Perfil MapaRadar Primo", "Categorias com aviso")
+        val options=arrayOf("Prévia dos ícones e bipes", "Importar TXT iGO", "Conferir categorias TYPE", "Confirmar categorias conferidas", "Distâncias dos avisos", "Intensidade do bipe", "Informações da base", "Remover base", "Perfil MapaRadar Primo", "Categorias com aviso")
         dialog().setTitle("Base de radares — experimental").setItems(options){_,i->
             when(i) {
                 0->previewMenu()
@@ -98,12 +98,11 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
                         .setPositiveButton("Confirmar"){_,_->prefs.edit().putBoolean("mapping_confirmed",true).apply();LauncherGpsMonitor.autoStart(host,true)}.setNegativeButton("Cancelar",null).show()
                 }
                 4->distanceDialog()
-                5->prefs.edit().putBoolean("sound",!prefs.getBoolean("sound",true)).apply()
-                6->number("Intensidade relativa: 10 a 100",prefs.getInt("volume",60),10,100){prefs.edit().putInt("volume",it).apply()}
-                7->dialog().setTitle("Base e monitor").setMessage("Pontos: ${prefs.getInt("point_count",0)}\nImportada: ${if(prefs.getLong("imported_at",0)>0) Date(prefs.getLong("imported_at",0)).toString() else "não importada"}\nMonitor GPS: ${LauncherGpsMonitor.status(host)}\nGPS recente: ${LauncherRadarService.lastFixAt>0 && SystemClock.elapsedRealtime()-LauncherRadarService.lastFixAt<5000L}\nNão detecta fiscalização móvel em operação.").setPositiveButton("OK",null).show()
-                9->primoProfile()
-                10->categorySwitches()
-                8->dialog().setTitle("Remover base?").setPositiveButton("Remover"){_,_->host.stopService(Intent(host,LauncherRadarService::class.java)); LauncherRadarStore.file(host).delete(); prefs.edit().clear().apply(); hide()}.setNegativeButton("Cancelar",null).show()
+                5->number("Intensidade relativa: 10 a 100",prefs.getInt("volume",60),10,100){prefs.edit().putInt("volume",it).apply()}
+                6->dialog().setTitle("Base e monitor").setMessage("Pontos: ${prefs.getInt("point_count",0)}\nImportada: ${if(prefs.getLong("imported_at",0)>0) Date(prefs.getLong("imported_at",0)).toString() else "não importada"}\nMonitor GPS: ${LauncherGpsMonitor.status(host)}\nGPS recente: ${LauncherRadarService.lastFixAt>0 && SystemClock.elapsedRealtime()-LauncherRadarService.lastFixAt<5000L}\nNão detecta fiscalização móvel em operação.").setPositiveButton("OK",null).show()
+                8->primoProfile()
+                9->categorySwitches()
+                7->dialog().setTitle("Remover base?").setPositiveButton("Remover"){_,_->host.stopService(Intent(host,LauncherRadarService::class.java)); LauncherRadarStore.file(host).delete(); prefs.edit().clear().apply(); hide()}.setNegativeButton("Cancelar",null).show()
             }
         }.show()
     }

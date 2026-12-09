@@ -13,33 +13,27 @@ internal fun MainActivity.speedSourceLabel(): String = when (prefs.getString("sp
 }
 
 internal fun MainActivity.showRadarSpeedMenu() {
-    val options = arrayOf(
-        "Limite da via: " + (if (LauncherSpeedSettings.mode(this) == "auto") "automático" else "manual"),
-        "Som do excesso: " + (if (LauncherSpeedAlert.enabled(this)) "ligado" else "desligado"),
-        "Excedente do bipe: ${LauncherSpeedAlert.margin(this)} km/h",
-        "Fonte da velocidade: " + speedSourceLabel(),
-        "Base de radares"
+    val manual = LauncherSpeedSettings.manualLimit(this)
+    val rows = listOf(
+        LauncherRows.toggle(this, isNight, "Som do excesso", "Bipe quando passar do limite mais o excedente", LauncherSpeedAlert.enabled(this)) { on ->
+            LauncherSpeedAlert.setEnabled(this, on)
+            null
+        },
+        LauncherRows.nav(this, isNight, "Excedente do bipe", "${LauncherSpeedAlert.margin(this)} km/h acima do limite") { chooseOverspeedMargin() },
+        LauncherRows.toggle(this, isNight, "Limite automático", "Usa o limite do último radar. Desligado usa o limite manual", LauncherSpeedSettings.mode(this) == "auto") { on ->
+            LauncherSpeedSettings.setMode(this, if (on) "auto" else "manual")
+            updateGpsViews()
+            null
+        },
+        LauncherRows.nav(this, isNight, "Limite manual", if (manual > 0) "$manual km/h" else "sem limite") { chooseManualLimit() },
+        LauncherRows.toggle(this, isNight, "Som dos radares", "Bipes de aviso de radar", LauncherRadarStore.prefs(this).getBoolean("sound", true)) { on ->
+            LauncherRadarStore.prefs(this).edit().putBoolean("sound", on).apply()
+            null
+        },
+        LauncherRows.nav(this, isNight, "Fonte da velocidade", speedSourceLabel()) { chooseSpeedSource() },
+        LauncherRows.nav(this, isNight, "Base de radares") { radarUi.showMenu() }
     )
-    newDialog().setCustomTitle(radarUi.monitorHeader()).setItems(options) { _, i ->
-        when (i) {
-            0 -> chooseSpeedLimit()
-            1 -> chooseOverspeedSound()
-            2 -> chooseOverspeedMargin()
-            3 -> chooseSpeedSource()
-            4 -> radarUi.showMenu()
-        }
-    }.show()
-}
-
-internal fun MainActivity.chooseOverspeedSound() {
-    val on = LauncherSpeedAlert.enabled(this)
-    newDialog().setTitle("Som do excesso")
-        .setMessage("Bipe quando a velocidade ficar acima do limite mais o excedente escolhido. Repete no máximo a cada 15 segundos enquanto continuar acima.")
-        .setSingleChoiceItems(arrayOf("Ligado", "Desligado"), if (on) 0 else 1) { d, which ->
-            d.dismiss()
-            LauncherSpeedAlert.setEnabled(this, which == 0)
-            toast("Som do excesso ${if (which == 0) "ligado" else "desligado"}.")
-        }.setNegativeButton("Cancelar", null).show()
+    LauncherRows.show(this, isNight, null, radarUi.monitorHeader(), rows)
 }
 
 internal fun MainActivity.chooseOverspeedMargin() {
@@ -155,9 +149,13 @@ internal fun MainActivity.showWallpaperMenu() {
     }.show()
 }
 
-internal fun MainActivity.showParkMenu() {
-    newDialog().setTitle("Modo estacionado — opcional").setItems(arrayOf("Desativado", "Após 3 minutos", "Após 5 minutos", "Após 10 minutos")) { _, which ->
-        extras.prefs.edit().putBoolean("park_enabled", which != 0).putInt("park_minutes", intArrayOf(5, 3, 5, 10)[which]).apply()
-        extras.interaction()
-    }.show()
+internal fun MainActivity.showParkTimeMenu() {
+    val values = intArrayOf(3, 5, 10)
+    val current = extras.prefs.getInt("park_minutes", 5)
+    newDialog().setTitle("Tempo do modo estacionado")
+        .setSingleChoiceItems(arrayOf("Após 3 minutos", "Após 5 minutos", "Após 10 minutos"), values.indexOf(current).coerceAtLeast(1)) { d, which ->
+            d.dismiss()
+            extras.prefs.edit().putInt("park_minutes", values[which]).apply()
+            extras.interaction()
+        }.setNegativeButton("Cancelar", null).show()
 }
