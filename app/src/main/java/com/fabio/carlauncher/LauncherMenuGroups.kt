@@ -78,7 +78,7 @@ internal fun MainActivity.showTripObdMenu() {
         "Consumo de referência (km/l)" to { askPref("Referência em km/l (não é medição)", "reference_kml", 10f, 1.0, 50.0) },
         "Preço do combustível (R$/l)" to { askPref("Preço por litro", "fuel_price", 0f, 0.0, 50.0) },
         "Média do computador de bordo (km/l)" to { askPref("Média do carro: informe manualmente", "board_kml", 0f, 0.0, 50.0) },
-        (if (saved == null) "Leitor OBD2: nenhum selecionado" else "Leitor OBD2: $saved") to { chooseObdReader(obd) },
+        (if (saved == null) "Conexão OBD2: nenhum adaptador" else "Conexão OBD2: $saved") to { LauncherObdConnect(this).show() },
         "Desconectar / limpar leitor salvo" to {
             obd.setSelectedDeviceAddress(null)
             toast("Leitor OBD2 desvinculado.")
@@ -87,27 +87,6 @@ internal fun MainActivity.showTripObdMenu() {
         "Teste CAN da central (cinto, portas, volante)" to { LauncherCanTest(this).show() }
     )
     newDialog().setTitle("Viagem e OBD2").setItems(entries.map { it.first }.toTypedArray()) { _, i -> entries[i].second() }.show()
-}
-
-private fun MainActivity.chooseObdReader(obd: LauncherObdManager) {
-    val bonded = obd.getBondedDevices()
-    if (bonded.isEmpty()) {
-        newDialog().setTitle("Nenhum leitor pareado")
-            .setMessage("Nenhum dispositivo Bluetooth encontrado. Abra os ajustes do Android, pareie seu leitor OBD2 (ex: OBDII) e tente novamente.")
-            .setPositiveButton("Ajustes do Android") { _, _ -> openAndroidSettings() }
-            .setNegativeButton("Fechar", null)
-            .show()
-    } else {
-        val names = bonded.map { "${it.name ?: "Desconhecido"} (${it.address})" }.toTypedArray()
-        newDialog().setTitle("Escolha o adaptador OBD2")
-            .setItems(names) { _, sel ->
-                val chosen = bonded[sel]
-                obd.setSelectedDeviceAddress(chosen.address)
-                toast("Leitor selecionado: ${chosen.name ?: chosen.address}")
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
 }
 
 private fun MainActivity.askNumber(title: String, initial: String, min: Double, max: Double, apply: (Double) -> Unit) {
