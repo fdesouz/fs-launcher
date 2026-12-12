@@ -83,7 +83,8 @@ internal fun MainActivity.showTripObdMenu() {
             obd.setSelectedDeviceAddress(null)
             toast("Leitor OBD2 desvinculado.")
         },
-        "Telemetria CVT (JF011E)" to { telemetryUi.show() }
+        "Telemetria CVT (JF011E)" to { telemetryUi.show() },
+        "Teste CAN da central (cinto, portas, volante)" to { LauncherCanTest(this).show() }
     )
     newDialog().setTitle("Viagem e OBD2").setItems(entries.map { it.first }.toTypedArray()) { _, i -> entries[i].second() }.show()
 }
