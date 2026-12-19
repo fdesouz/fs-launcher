@@ -74,6 +74,11 @@ class LauncherObdManager(private val context: Context) {
     var lastHex03: String = ""
         private set
 
+    /** Resultado da varredura unica dos PIDs padrao do modo 01 (somente leitura). */
+    @Volatile
+    var pidScan: String = ""
+        private set
+
     private val debugLines = ArrayDeque<String>()
     private val tcmHistory = ArrayDeque<String>()
 
@@ -167,6 +172,9 @@ class LauncherObdManager(private val context: Context) {
         sb.append("== Respostas cruas ==\n10C0: ").append(lastRaw10)
             .append("\n2191: ").append(lastRaw91)
             .append("\n2103: ").append(lastRaw03).append("\n\n")
+        sb.append("== PIDs suportados (modo 01, somente leitura) ==\n")
+            .append(if (pidScan.isEmpty()) "ainda nao executado nesta conexao\n" else pidScan)
+            .append('\n')
         sb.append("== Historico (mais antigo primeiro) ==\n")
         synchronized(tcmHistory) {
             for (l in tcmHistory) sb.append(l).append('\n')
@@ -240,6 +248,62 @@ class LauncherObdManager(private val context: Context) {
         throw IOException("Todas as tentativas de conexao falharam:\n$failures", lastException)
     }
 
+    private fun scanPids(out: OutputStream, inStream: InputStream) {
+        val sb = StringBuilder()
+        val supported = sortedSetOf<Int>()
+        for (base in listOf(0x00, 0x20, 0x40, 0x60)) {
+            if (!isRunning) return
+            val cmd = String.format(Locale.US, "01%02X", base)
+            val tag = String.format(Locale.US, "41%02X", base)
+            val clean = cleanResponse(sendAndReceive(out, inStream, cmd, 3000L))
+            val idx = clean.indexOf(tag)
+            if (idx < 0 || clean.length < idx + tag.length + 8) {
+                sb.append(cmd).append(": sem resposta\n")
+                break
+            }
+            val hexMask = clean.substring(idx + tag.length, idx + tag.length + 8)
+            val mask = hexMask.toLongOrNull(16)
+            if (mask == null) {
+                sb.append(cmd).append(": resposta invalida\n")
+                break
+            }
+            for (bit in 0 until 32) {
+                if (((mask shr (31 - bit)) and 1L) == 1L) supported.add(base + bit + 1)
+            }
+            sb.append(cmd).append(": ").append(hexMask).append('\n')
+            if (!supported.contains(base + 0x20)) break
+        }
+        sb.append("Suportados: ")
+            .append(if (supported.isEmpty()) "-" else supported.joinToString(" ") { String.format(Locale.US, "%02X", it) })
+            .append('\n')
+        val names = linkedMapOf(
+            0x06 to "ajuste curto banco 1",
+            0x07 to "ajuste longo banco 1",
+            0x0B to "pressao do coletor",
+            0x0F to "temperatura do ar de admissao",
+            0x10 to "vazao de ar MAF",
+            0x2F to "nivel de combustivel",
+            0x33 to "pressao atmosferica",
+            0x44 to "lambda comandado",
+            0x46 to "temperatura ambiente",
+            0x51 to "tipo de combustivel",
+            0x52 to "percentual de etanol",
+            0x5C to "temperatura do oleo",
+            0x5E to "consumo de combustivel"
+        )
+        for ((pid, name) in names) {
+            if (!isRunning) return
+            val cmd = String.format(Locale.US, "01%02X", pid)
+            if (!supported.contains(pid)) {
+                sb.append(cmd).append(" (").append(name).append("): nao anunciado\n")
+                continue
+            }
+            val answer = compact(sendAndReceive(out, inStream, cmd, 2000L))
+            sb.append(cmd).append(" (").append(name).append("): ").append(answer.take(60)).append('\n')
+        }
+        pidScan = sb.toString()
+    }
+
     private fun runLoop(deviceAddress: String) {
         val adapter = BluetoothAdapter.getDefaultAdapter()
         if (adapter == null) {
@@ -267,6 +331,16 @@ class LauncherObdManager(private val context: Context) {
                 }
                 sendAndReceive(outStream, inStream, "0100", 9000L)
                 sendAndReceive(outStream, inStream, "ATDPN")
+                if (pidScan.isEmpty()) {
+                    try {
+                        scanPids(outStream, inStream)
+                    } catch (e: IOException) {
+                        throw e
+                    } catch (e: Exception) {
+                        pidScan = "falha na varredura: ${e.javaClass.simpleName}\n"
+                        LauncherErrorLog.record(context, "Varredura de PIDs", e)
+                    }
+                }
 
                 var lastTcmPollAt = 0L
                 var emptyCycles = 0
