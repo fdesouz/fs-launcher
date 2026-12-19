@@ -206,6 +206,12 @@ class LauncherRadarService : Service(), LocationListener {
         if(!LauncherRadarStore.prefs(this).getBoolean("enabled", false)) { stopSelf(); return }
         val age = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
         if(age in 0L..5_000_000_000L && location.hasAccuracy() && location.accuracy <= 30f) lastFixAt = SystemClock.elapsedRealtime()
+        // Bipe de excesso tambem com outro app na frente (mesmo limite, excedente e trava de 15 s)
+        try {
+            if(location.hasSpeed() && age in 0L..5_000_000_000L) {
+                LauncherSpeedAlert.check(this, location.speed * 3.6f, LauncherSpeedSettings.limit(this))
+            }
+        } catch(e: Exception) { LauncherErrorLog.record(this, "Bipe de excesso no monitor", e) }
         val result = engine?.feed(location) ?: return
         event = result; eventAt = SystemClock.elapsedRealtime()
         if (result.point.speed > 0) LauncherSpeedSettings.applyRadar(this, result.point.speed)
