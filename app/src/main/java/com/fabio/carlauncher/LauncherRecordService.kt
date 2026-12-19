@@ -82,8 +82,10 @@ class LauncherRecordService : Service(), LocationListener {
     private var lastFreshAt = 0L
     private var wasStale = false
     private var lastSeq = -1L
-    private var lastGpsKmh = -1f
-    private var lastGpsAt = 0L
+    @Volatile private var lastGpsKmh = -1f
+    @Volatile private var lastGpsAt = 0L
+    @Volatile private var lastAlt = Double.NaN
+    @Volatile private var lastVAcc = -1f
     private var promoted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -163,7 +165,8 @@ class LauncherRecordService : Service(), LocationListener {
         write("# Android " + Build.VERSION.RELEASE + " / API " + Build.VERSION.SDK_INT + " / " + Build.MANUFACTURER + " " + Build.MODEL)
         write("# Leitor: " + (LauncherObdHolder.get(applicationContext).getSelectedDeviceAddress() ?: "-"))
         write("# Uma linha a cada 2 s. idade_ms = idade da leitura do OBD2. Os blocos 2191 e 2103 so aparecem quando mudam (a cada uns 3 s).")
-        write("hora;idade_ms;estado;vel_obd;vel_gps;rpm;carga;acel;motor;bateria;cvt_temp;pri;sec;rel;bloco2191;bloco2103")
+        write("# alt_gps = altitude do GPS em metros e prec_alt = precisao vertical em metros; servem so para estimar relevo.")
+        write("hora;idade_ms;estado;vel_obd;vel_gps;rpm;carga;acel;motor;bateria;cvt_temp;pri;sec;rel;bloco2191;bloco2103;alt_gps;prec_alt")
     }
 
     private fun startGps() {
@@ -231,7 +234,11 @@ class LauncherRecordService : Service(), LocationListener {
         if (newBlock) lastSeq = seqNow
         val b91 = if (newBlock) mgr.lastHex91 else ""
         val b03 = if (newBlock) mgr.lastHex03 else ""
-        val gps = if (lastGpsAt != 0L && now - lastGpsAt < 5000L && lastGpsKmh >= 0f) String.format(Locale.US, "%.1f", lastGpsKmh) else ""
+        val gpsFresh = lastGpsAt != 0L && now - lastGpsAt < 5000L
+        val gps = if (gpsFresh && lastGpsKmh >= 0f) String.format(Locale.US, "%.1f", lastGpsKmh) else ""
+        val altValue = lastAlt
+        val alt = if (gpsFresh && !altValue.isNaN()) String.format(Locale.US, "%.1f", altValue) else ""
+        val vAcc = if (gpsFresh && !altValue.isNaN() && lastVAcc >= 0f) String.format(Locale.US, "%.0f", lastVAcc) else ""
         val volt = if (d.batteryVoltage > 0f) String.format(Locale.US, "%.1f", d.batteryVoltage) else ""
         val rel = if (d.ratio > 0f) String.format(Locale.US, "%.2f", d.ratio) else ""
         fun n(v: Int): String = if (v >= 0) v.toString() else ""
@@ -239,7 +246,7 @@ class LauncherRecordService : Service(), LocationListener {
             listOf(
                 clock.format(Date()), age.toString(), "OK", n(d.speedKmh), gps, n(d.rpm),
                 n(d.loadPct), n(d.throttlePct), n(d.coolantTempC), volt, n(d.cvtFluidTempC),
-                n(d.priRpm), n(d.secRpm), rel, b91, b03
+                n(d.priRpm), n(d.secRpm), rel, b91, b03, alt, vAcc
             ).joinToString(";")
         )
         lines++
@@ -250,6 +257,11 @@ class LauncherRecordService : Service(), LocationListener {
             lastGpsKmh = loc.speed * 3.6f
             lastGpsAt = SystemClock.elapsedRealtime()
         }
+        if (loc.hasAltitude()) {
+            lastAlt = loc.altitude
+            lastVAcc = if (Build.VERSION.SDK_INT >= 26 && loc.hasVerticalAccuracy()) loc.verticalAccuracyMeters else -1f
+            if (lastGpsAt == 0L) lastGpsAt = SystemClock.elapsedRealtime()
+        }
     }
 
     override fun onProviderEnabled(provider: String) {}
@@ -257,6 +269,8 @@ class LauncherRecordService : Service(), LocationListener {
     override fun onProviderDisabled(provider: String) {
         lastGpsKmh = -1f
         lastGpsAt = 0L
+        lastAlt = Double.NaN
+        lastVAcc = -1f
     }
 
     @Suppress("DEPRECATION")
