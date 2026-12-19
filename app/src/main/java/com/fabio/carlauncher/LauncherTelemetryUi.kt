@@ -241,15 +241,15 @@ class LauncherTelemetryUi(
         val cardVolt = createGaugeCard("Bateria", "--", "Volts", cardColor, textColor, mutedColor)
         tvBatteryVal = cardVolt.second
 
-        val cardCvtTemp = createGaugeCard("Fluido CVT", "--", "°C", cardColor, accentColor, mutedColor)
+        val cardCvtTemp = createGaugeCard("Fluido CVT", "--", "°C · estimado", cardColor, accentColor, mutedColor)
         tvCvtTempVal = cardCvtTemp.second
-        val cardRatio = createGaugeCard("Relação (prov.)", "--", "primária ÷ secundária", cardColor, textColor, mutedColor)
+        val cardRatio = createGaugeCard("Relação", "--", "primária ÷ secundária", cardColor, textColor, mutedColor)
         tvRatioVal = cardRatio.second
-        val cardPri = createGaugeCard("Polia primária", "--", "rpm (provisório)", cardColor, textColor, mutedColor)
+        val cardPri = createGaugeCard("Polia primária", "--", "rpm", cardColor, textColor, mutedColor)
         tvPriVal = cardPri.second
-        val cardSec = createGaugeCard("Polia secundária", "--", "rpm (provisório)", cardColor, textColor, mutedColor)
+        val cardSec = createGaugeCard("Polia secundária", "--", "rpm", cardColor, textColor, mutedColor)
         tvSecVal = cardSec.second
-        val cardCounter = createGaugeCard("Contador 2103", "--", "pontos (a confirmar)", cardColor, textColor, mutedColor)
+        val cardCounter = createGaugeCard("Valor fixo 2103", "--", "sem significado confirmado", cardColor, textColor, mutedColor)
         tvCounterVal = cardCounter.second
 
         val colMotor = column(
