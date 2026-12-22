@@ -35,9 +35,14 @@ internal fun MainActivity.showMenu() {
 }
 
 internal fun MainActivity.showBackupMenu() {
-    newDialog().setTitle("Backup").setItems(arrayOf("Exportar backup", "Restaurar backup")) { _, index ->
-        if(index == 0) exportBackup() else importBackup()
-    }.show()
+    val entries = listOf<Pair<String, () -> Unit>>(
+        "Exportar backup" to { exportBackup() },
+        "Restaurar backup" to { importBackup() },
+        "Enviar backup ao Drive" to { LauncherDriveBackup.upload(this) },
+        "Restaurar backup do Drive" to { LauncherDriveBackup.restore(this) },
+        "Trocar conta do Drive" to { LauncherDriveBackup.chooseAccount(this) }
+    )
+    newDialog().setTitle("Backup").setItems(entries.map { it.first }.toTypedArray()) { _, index -> entries[index].second() }.show()
 }
 
 internal fun MainActivity.showDiagnosticsMenu() {
