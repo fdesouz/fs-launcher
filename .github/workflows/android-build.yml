@@ -1,7 +1,7 @@
 name: Android Signed Release Build
 on:
   push:
-    branches: [main]
+    branches: [main, feature/backup-drive]
   workflow_dispatch:
 permissions:
   contents: read
