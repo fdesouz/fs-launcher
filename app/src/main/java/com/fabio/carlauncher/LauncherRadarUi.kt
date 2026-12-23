@@ -20,6 +20,9 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
     private var active=false
     private var shown=0L
     private var banner:View?=null
+    private var metersView:TextView?=null
+    private var pinShown=0L
+    private var dismissedPin=0L
     private var demo=false
     private var importing=false
     private var bannerAt=0L
@@ -29,11 +32,23 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
     private val ticker=object:Runnable {
         override fun run() {
             if(!active) return
-            val e=LauncherRadarService.event
-            if(e!=null && e.serial!=shown && SystemClock.elapsedRealtime()-LauncherRadarService.eventAt<10000L) {
-                shown=e.serial; showEvent(e)
+            val now=SystemClock.elapsedRealtime()
+            val pin=LauncherRadarService.pinned
+            if(pin!=null) {
+                // Aviso triplo: fica na tela, com a distância atualizada, até passar do ponto.
+                if(pin.serial!=dismissedPin) {
+                    if(banner==null || pinShown!=pin.serial) { showEvent(pin); pinShown=pin.serial; shown=pin.serial }
+                    else metersView?.text=detail(pin)
+                }
+            } else {
+                dismissedPin=0L
+                if(pinShown!=0L) { pinShown=0L; hide() }
+                val e=LauncherRadarService.event
+                if(e!=null && e.serial!=shown && now-LauncherRadarService.eventAt<10000L) {
+                    shown=e.serial; showEvent(e)
+                }
             }
-            if(banner!=null && SystemClock.elapsedRealtime()-bannerAt>10000L) hide()
+            if(banner!=null && pinShown==0L && now-bannerAt>10000L) hide()
             LauncherGpsMonitor.autoStart(host,false)
             h.postDelayed(this,500L)
         }
@@ -41,7 +56,11 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
     fun resume() { active=true; h.removeCallbacks(ticker); h.post(ticker) }
     fun pause() { active=false; h.removeCallbacks(ticker); hide(); if(demo) LauncherRadarAudio.stop(); demo=false }
     fun destroy() { pause() }
-    private fun hide() { banner?.let{root.removeView(it)}; banner=null }
+    private fun hide() { banner?.let{root.removeView(it)}; banner=null; metersView=null }
+    private fun detail(e:LauncherRadarEvent):String {
+        val limit=e.point.speed
+        return "${e.meters} m"+(if(limit>0) " · limite $limit km/h" else " · limite não informado")
+    }
     private fun showEvent(e:LauncherRadarEvent) {
         hide(); val category=if(e.demo) previewCategory else LauncherRadarStore.category(host,e.point.type)
         val limit=e.point.speed
@@ -54,11 +73,12 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
                 orientation=LinearLayout.VERTICAL; setPadding(dp(12),0,0,0)
                 addView(TextView(host).apply { text=LauncherRadarStore.categoryName(category); textSize=21f; setTextColor(Color.WHITE); maxLines=2 })
                 addView(TextView(host).apply {
-                    text="${e.meters} m"+(if(limit>0) " · limite $limit km/h" else " · limite não informado")
+                    text=detail(e)
                     textSize=17f; setTextColor(Color.parseColor("#CBD5E1"))
+                    metersView=this
                 })
             },LinearLayout.LayoutParams(0,-2,1f))
-            isClickable=true; setOnClickListener{hide()}
+            isClickable=true; setOnClickListener{ hide(); dismissedPin=pinShown }
         }
         root.addView(row,FrameLayout.LayoutParams(minOf(dp(560),(host.resources.displayMetrics.widthPixels-dp(48)).coerceAtLeast(dp(300))),-2,Gravity.TOP or Gravity.START).apply{topMargin=dp(146);leftMargin=dp(30)})
         banner=row; bannerAt=SystemClock.elapsedRealtime()
