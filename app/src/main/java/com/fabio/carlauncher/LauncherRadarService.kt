@@ -234,6 +234,7 @@ class LauncherRadarService : Service(), LocationListener {
             pinSince = SystemClock.elapsedRealtime()
             pinned = result
             showRadarAlert(text, true)
+            LauncherRadarOverlay.sync(this, pinned)
         } else if (pinPoint == null) {
             showRadarAlert(text, false)
         }
@@ -259,12 +260,14 @@ class LauncherRadarService : Service(), LocationListener {
         val meters = distance.roundToInt()
         pinned = current.copy(meters = meters)
         showRadarAlert(alertText(point, meters), true, true)
+        LauncherRadarOverlay.sync(this, pinned)
     }
 
     private fun clearPin() {
         pinPoint = null
         pinned = null
         pinClosest = Float.MAX_VALUE
+        LauncherRadarOverlay.remove()
         try {
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(ALERT_NOTIFICATION_ID)
         } catch (_: Exception) { }
@@ -350,6 +353,7 @@ class LauncherRadarService : Service(), LocationListener {
     @Suppress("DEPRECATION") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) { }
     override fun onDestroy() {
         alive=false; running=false; lastFixAt=0L; pinned=null; pinPoint=null
+        LauncherRadarOverlay.remove()
         h.removeCallbacks(dismissAlert)
         try {
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)

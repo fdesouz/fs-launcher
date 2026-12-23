@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.net.Uri
 import android.os.*
+import android.provider.Settings
 import android.text.InputType
 import android.view.*
 import android.widget.*
@@ -53,8 +54,8 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
             h.postDelayed(this,500L)
         }
     }
-    fun resume() { active=true; h.removeCallbacks(ticker); h.post(ticker) }
-    fun pause() { active=false; h.removeCallbacks(ticker); hide(); if(demo) LauncherRadarAudio.stop(); demo=false }
+    fun resume() { active=true; LauncherRadarOverlay.launcherVisible=true; LauncherRadarOverlay.remove(); h.removeCallbacks(ticker); h.post(ticker) }
+    fun pause() { active=false; LauncherRadarOverlay.launcherVisible=false; h.removeCallbacks(ticker); hide(); if(demo) LauncherRadarAudio.stop(); demo=false }
     fun destroy() { pause() }
     private fun hide() { banner?.let{root.removeView(it)}; banner=null; metersView=null }
     private fun detail(e:LauncherRadarEvent):String {
@@ -105,8 +106,22 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
             addView(toggle)
         }
     }
+    private fun overlayLabel():String {
+        val on=prefs.getBoolean("overlay",false)
+        val state=if(!on) "desligado" else if(Settings.canDrawOverlays(host)) "ligado" else "ligado, falta a permissão"
+        return "Cartão sobre outros apps: $state"
+    }
+    private fun overlayToggle() {
+        val on=!prefs.getBoolean("overlay",false)
+        prefs.edit().putBoolean("overlay",on).apply()
+        if(on && !Settings.canDrawOverlays(host)) {
+            toast("Permita \"Sobrepor a outros apps\" para o FS-Launcher.")
+            try { host.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+host.packageName))) }
+            catch(_:Exception) { toast("Esta central não tem a tela dessa permissão. Ela precisa ser concedida por comando (adb).") }
+        } else toast(if(on) "Cartão sobre outros apps ligado." else "Cartão sobre outros apps desligado.")
+    }
     fun showMenu() {
-        val options=arrayOf("Prévia dos ícones e bipes", "Importar TXT iGO", "Conferir categorias TYPE", "Confirmar categorias conferidas", "Distâncias dos avisos", "Intensidade do bipe", "Informações da base", "Remover base", "Perfil MapaRadar Primo", "Categorias com aviso")
+        val options=arrayOf("Prévia dos ícones e bipes", "Importar TXT iGO", "Conferir categorias TYPE", "Confirmar categorias conferidas", "Distâncias dos avisos", "Intensidade do bipe", "Informações da base", "Remover base", "Perfil MapaRadar Primo", "Categorias com aviso", overlayLabel())
         dialog().setTitle("Base de radares — experimental").setItems(options){_,i->
             when(i) {
                 0->previewMenu()
@@ -122,6 +137,7 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
                 6->dialog().setTitle("Base e monitor").setMessage("Pontos: ${prefs.getInt("point_count",0)}\nImportada: ${if(prefs.getLong("imported_at",0)>0) Date(prefs.getLong("imported_at",0)).toString() else "não importada"}\nMonitor GPS: ${LauncherGpsMonitor.status(host)}\nGPS recente: ${LauncherRadarService.lastFixAt>0 && SystemClock.elapsedRealtime()-LauncherRadarService.lastFixAt<5000L}\nNão detecta fiscalização móvel em operação.").setPositiveButton("OK",null).show()
                 8->primoProfile()
                 9->categorySwitches()
+                10->overlayToggle()
                 7->dialog().setTitle("Remover base?").setPositiveButton("Remover"){_,_->host.stopService(Intent(host,LauncherRadarService::class.java)); LauncherRadarStore.file(host).delete(); prefs.edit().clear().apply(); hide()}.setNegativeButton("Cancelar",null).show()
             }
         }.show()
