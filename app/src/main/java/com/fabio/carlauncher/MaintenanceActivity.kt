@@ -4,10 +4,19 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.ExifInterface
+import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -17,13 +26,21 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Histórico de manutenção: lista, cadastro e sincronização pelo Drive (telefone e central). */
+/** Histórico de manutenção: lista, cadastro, anexos e sincronização pelo Drive (telefone e central). */
 class MaintenanceActivity : Activity() {
+    private companion object {
+        const val REQ_PHOTO = 41
+        const val REQ_FILE = 42
+        const val MAX_PDF = 10L * 1024 * 1024
+        const val MAX_IMAGE_SOURCE = 40L * 1024 * 1024
+    }
+
     private val cBg = Color.parseColor("#111418")
     private val cCard = Color.parseColor("#20252D")
     private val cBtn = Color.parseColor("#2C394B")
@@ -36,6 +53,8 @@ class MaintenanceActivity : Activity() {
     private lateinit var syncButton: Button
     private var data = MaintenanceStore.Data()
     private var syncing = false
+    private var attachCallback: ((MaintenanceStore.Attachment) -> Unit)? = null
+    private var pendingPhoto: MaintenanceStore.Attachment? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
@@ -95,13 +114,26 @@ class MaintenanceActivity : Activity() {
         syncing = true
         syncButton.text = "Sincronizando..."
         LauncherDriveBackup.syncMaintenance(this, interactive) { ok ->
-            syncing = false
-            if (!isDestroyed) {
-                syncButton.text = "Sincronizar"
-                if (ok) {
-                    data = MaintenanceStore.load(this)
-                    render()
-                    if (interactive) toast("Histórico sincronizado.")
+            if (isDestroyed || !ok) {
+                syncing = false
+                if (!isDestroyed) syncButton.text = "Sincronizar"
+            } else {
+                data = MaintenanceStore.load(this)
+                render()
+                MaintenanceAttachmentSync.run(this) { pending ->
+                    syncing = false
+                    if (!isDestroyed) {
+                        syncButton.text = "Sincronizar"
+                        data = MaintenanceStore.load(this)
+                        render()
+                        if (interactive) {
+                            toast(
+                                if (pending > 0) "$pending anexo(s) não sincronizados. Tente de novo."
+                                else if (pending < 0) "Histórico sincronizado. Não consegui verificar os anexos."
+                                else "Histórico e anexos sincronizados."
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -156,6 +188,9 @@ class MaintenanceActivity : Activity() {
         val where = listOf(r.place, r.payment).filter { it.isNotBlank() }.joinToString("  |  ")
         if (where.isNotEmpty()) box.addView(label(where, 13f, cMuted).apply { setPadding(0, dp(6), 0, 0) })
         if (r.note.isNotBlank()) box.addView(label(r.note, 13f, cMuted).apply { setPadding(0, dp(4), 0, 0) })
+        if (r.attachments.isNotEmpty()) {
+            box.addView(label("Anexos: " + r.attachments.size, 13f, cAccent).apply { setPadding(0, dp(4), 0, 0) })
+        }
         box.setOnClickListener { edit(r) }
         box.setOnLongClickListener { confirmDelete(r); true }
         return box
@@ -195,11 +230,162 @@ class MaintenanceActivity : Activity() {
         }.show()
     }
 
+    // ---------------------------------------------------------------- anexos
+
+    private fun takePhoto() {
+        val stamp = SimpleDateFormat("dd-MM-yyyy HH-mm", ptBr).format(Date())
+        val att = MaintenanceStore.Attachment(MaintenanceStore.newId(), "Foto $stamp.jpg", "image/jpeg", 0L)
+        val f = MaintenanceStore.attachmentFile(this, att)
+        try { f.createNewFile() } catch (e: Exception) { toast("Não foi possível preparar a foto."); return }
+        val uri = AttachmentProvider.uriFor(att.fileName)
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            .putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        intent.clipData = ClipData.newRawUri("foto", uri)
+        pendingPhoto = att
+        try {
+            startActivityForResult(intent, REQ_PHOTO)
+        } catch (e: Exception) {
+            f.delete()
+            pendingPhoto = null
+            toast("Este aparelho não tem app de câmera.")
+        }
+    }
+
+    private fun pickFile() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*"))
+        try { startActivityForResult(i, REQ_FILE) } catch (e: Exception) { toast("Este aparelho não tem seletor de arquivos.") }
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PHOTO) {
+            val att = pendingPhoto ?: return
+            pendingPhoto = null
+            val f = MaintenanceStore.attachmentFile(this, att)
+            if (resultCode != RESULT_OK || f.length() == 0L) { f.delete(); return }
+            toast("Processando a foto...")
+            Thread {
+                try {
+                    shrink(f, f)
+                    val done = MaintenanceStore.Attachment(att.id, att.name, att.mime, f.length())
+                    runOnUiThread { val cb = attachCallback; if (cb != null) cb(done) else f.delete() }
+                } catch (e: Exception) {
+                    f.delete()
+                    runOnUiThread { toast("Foto não aproveitada: ${e.message}") }
+                }
+            }.start()
+        } else if (requestCode == REQ_FILE && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            importFile(uri)
+        }
+    }
+
+    private fun importFile(uri: Uri) {
+        val mimeIn = contentResolver.getType(uri) ?: ""
+        var found = "anexo"
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) found = it.getString(0) ?: found
+            }
+        } catch (e: Exception) { }
+        val label = found.take(120)
+        val isPdf = mimeIn == "application/pdf" || label.lowercase().endsWith(".pdf")
+        val isImage = mimeIn.startsWith("image/")
+        if (!isPdf && !isImage) { toast("Escolha um PDF ou uma imagem."); return }
+        toast("Anexando...")
+        Thread {
+            val id = MaintenanceStore.newId()
+            val mime = if (isPdf) "application/pdf" else "image/jpeg"
+            val dest = MaintenanceStore.attachmentFile(this, MaintenanceStore.Attachment(id, label, mime, 0L))
+            try {
+                if (isPdf) {
+                    copyLimited(uri, dest, MAX_PDF)
+                    val head = dest.inputStream().use { s -> ByteArray(5).also { s.read(it) } }
+                    check(String(head, Charsets.ISO_8859_1) == "%PDF-") { "o arquivo não é um PDF válido" }
+                } else {
+                    val tmp = File(dest.parentFile, "$id.tmp")
+                    try {
+                        copyLimited(uri, tmp, MAX_IMAGE_SOURCE)
+                        shrink(tmp, dest)
+                    } finally { tmp.delete() }
+                }
+                val done = MaintenanceStore.Attachment(id, label, mime, dest.length())
+                runOnUiThread { val cb = attachCallback; if (cb != null) cb(done) else dest.delete() }
+            } catch (e: Exception) {
+                dest.delete()
+                runOnUiThread { toast("Não foi possível anexar: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun copyLimited(uri: Uri, dest: File, max: Long) {
+        val input = contentResolver.openInputStream(uri) ?: throw IllegalStateException("não foi possível ler o arquivo")
+        input.use { src ->
+            dest.outputStream().use { out ->
+                val buf = ByteArray(16384)
+                var total = 0L
+                while (true) {
+                    val n = src.read(buf)
+                    if (n < 0) break
+                    total += n
+                    check(total <= max) { "arquivo maior que ${max / 1024 / 1024} MB" }
+                    out.write(buf, 0, n)
+                }
+            }
+        }
+    }
+
+    /** Reduz a imagem (lado maior 2000 px), corrige a rotação e grava como JPEG. Pode usar o mesmo arquivo de origem e destino. */
+    private fun shrink(src: File, dest: File) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(src.path, bounds)
+        check(bounds.outWidth > 0 && bounds.outHeight > 0) { "imagem inválida" }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 4000) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = BitmapFactory.decodeFile(src.path, opts) ?: throw IllegalStateException("imagem inválida")
+        val rotation = when (ExifInterface(src.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        val longest = maxOf(bmp.width, bmp.height)
+        val scale = if (longest > 2000) 2000f / longest else 1f
+        val result: Bitmap = if (scale < 1f || rotation != 0f) {
+            val m = Matrix()
+            m.postScale(scale, scale)
+            m.postRotate(rotation)
+            Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        } else bmp
+        dest.outputStream().use { result.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        if (result !== bmp) result.recycle()
+        bmp.recycle()
+    }
+
+    private fun openAttachment(att: MaintenanceStore.Attachment) {
+        val f = MaintenanceStore.attachmentFile(this, att)
+        if (!f.isFile || f.length() == 0L) { toast("Este anexo ainda não foi baixado. Toque em Sincronizar."); return }
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(AttachmentProvider.uriFor(att.fileName), att.mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try { startActivity(intent) } catch (e: Exception) { toast("Nenhum app neste aparelho abre este tipo de arquivo.") }
+    }
+
+    // ---------------------------------------------------------------- cadastro
+
     private fun edit(existing: MaintenanceStore.Record?) {
         val cal = Calendar.getInstance()
         if (existing != null) cal.timeInMillis = existing.date
         val items = ArrayList<MaintenanceStore.Item>()
         if (existing != null) items.addAll(existing.items)
+        val originalAtts = ArrayList<MaintenanceStore.Attachment>()
+        if (existing != null) originalAtts.addAll(existing.attachments)
+        val atts = ArrayList<MaintenanceStore.Attachment>(originalAtts)
+        val added = ArrayList<MaintenanceStore.Attachment>()
+        var saved = false
         var place = existing?.place ?: ""
         var payment = existing?.payment ?: ""
         val lastKm = MaintenanceStore.active(data).maxOfOrNull { it.km }
@@ -305,9 +491,50 @@ class MaintenanceActivity : Activity() {
         }
         put(noteEdit)
 
+        put(label("Anexos (notas fiscais, fotos)", 16f, cAccent, true), 16)
+        val attBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun refreshAtts() {
+            attBox.removeAllViews()
+            atts.forEachIndexed { i, att ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val sizeText = if (att.size > 0L) "  (" + (att.size / 1024) + " KB)" else ""
+                val nameView = label("• " + att.name + sizeText, 14f, cText)
+                nameView.setOnClickListener { openAttachment(att) }
+                row.addView(nameView, LinearLayout.LayoutParams(0, -2, 1f))
+                val rm = button("Remover")
+                rm.setOnClickListener { atts.removeAt(i); refreshAtts() }
+                row.addView(rm, LinearLayout.LayoutParams(-2, -2))
+                attBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            }
+        }
+        refreshAtts()
+        put(attBox)
+        attachCallback = { att ->
+            if (atts.size >= 30) {
+                MaintenanceStore.attachmentFile(this, att).delete()
+                toast("Limite de 30 anexos por serviço.")
+            } else {
+                added.add(att)
+                atts.add(att)
+                refreshAtts()
+            }
+        }
+        val photoBtn = button("Tirar foto")
+        photoBtn.setOnClickListener { takePhoto() }
+        val fileBtn = button("Anexar PDF/imagem")
+        fileBtn.setOnClickListener { pickFile() }
+        val attRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        attRow.addView(photoBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        attRow.addView(fileBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
+        put(attRow)
+
         val scroll = ScrollView(this).apply { addView(form) }
         val d = dialog().setTitle(if (existing == null) "Novo serviço" else "Editar serviço").setView(scroll)
             .setPositiveButton("Salvar", null).setNegativeButton("Cancelar", null).create()
+        d.setOnDismissListener {
+            attachCallback = null
+            if (!saved) added.forEach { MaintenanceStore.attachmentFile(this, it).delete() }
+        }
         d.setOnShowListener {
             d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 captureNotes()
@@ -328,11 +555,15 @@ class MaintenanceActivity : Activity() {
                     rec.payment = payment
                     rec.cost = cost
                     rec.note = noteEdit.text.toString().trim().take(1000)
+                    rec.attachments = ArrayList(atts)
                     rec.updatedAt = System.currentTimeMillis()
                     rec.deleted = false
+                    val keep = atts.map { it.id }.toSet()
+                    (originalAtts + added).filter { it.id !in keep }.forEach { MaintenanceStore.attachmentFile(this, it).delete() }
                     items.forEach { if (it.name !in MaintenanceStore.DEFAULT_SERVICES) data.services.add(it.name) }
                     if (place.isNotEmpty()) data.places.add(place)
                     if (payment.isNotEmpty()) data.payments.add(payment)
+                    saved = true
                     d.dismiss()
                     persist()
                 }

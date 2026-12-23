@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.location.LocationManager
 import android.media.MediaMetadata
@@ -23,15 +24,35 @@ import java.util.Locale
 // ------------------------------------------------------------------ menu e diagnóstico
 
 internal fun MainActivity.showMenu() {
-    val groups = arrayOf("Aparência", "Radares e velocidade", "Viagem e OBD2", "Sistema")
+    val groups = arrayOf("Aparência", "Radares e velocidade", "Viagem e OBD2", "Manutenção", "Sistema")
     newDialog().setTitle("FS-Launcher").setItems(groups) { _, index ->
         when(index) {
             0 -> showAppearance()
             1 -> showRadarSpeedMenu()
             2 -> showTripObdMenu()
-            3 -> showSystemMenu()
+            3 -> startActivity(Intent(this, MaintenanceActivity::class.java))
+            4 -> showSystemMenu()
         }
     }.show()
+}
+
+internal fun MainActivity.maintenanceIcon() = ComponentName(this, "com.fabio.carlauncher.MaintenanceIcon")
+
+internal fun MainActivity.maintenanceIconVisible(): Boolean =
+    packageManager.getComponentEnabledSetting(maintenanceIcon()) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+
+internal fun MainActivity.toggleMaintenanceIcon() {
+    val show = !maintenanceIconVisible()
+    try {
+        packageManager.setComponentEnabledSetting(
+            maintenanceIcon(),
+            if (show) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP
+        )
+        toast(if (show) "Ícone FS Manutenção ativado. Pode levar alguns segundos para aparecer." else "Ícone FS Manutenção oculto.")
+    } catch (e: Exception) {
+        toast("Não foi possível alterar o ícone: ${e.message}")
+    }
 }
 
 internal fun MainActivity.showBackupMenu() {
@@ -64,11 +85,13 @@ internal fun MainActivity.showAndroidMenu() {
 }
 
 internal fun MainActivity.showSystemMenu() {
+    val iconLabel = if (maintenanceIconVisible()) "Ocultar ícone separado da manutenção" else "Mostrar ícone separado da manutenção"
     val entries = listOf<Pair<String, () -> Unit>>(
         "Diagnóstico e erros" to { showDiagnosticsMenu() },
         "Backup" to { showBackupMenu() },
         "Android e permissões" to { showAndroidMenu() },
         "Todos os apps" to { showDrawer() },
+        iconLabel to { toggleMaintenanceIcon() },
         "Atualizar previsão do tempo" to { weatherAt=0L;weatherFailed=false;maybeFetchWeather() },
         "Restaurar atalhos originais" to {
             newDialog().setTitle("Restaurar atalhos?").setMessage("Os atalhos e seus nomes personalizados serão redefinidos.")

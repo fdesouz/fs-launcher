@@ -11,6 +11,9 @@ object MaintenanceStore {
     const val FILE_NAME = "maintenance.json"
     private const val FORMAT = "com.fabio.carlauncher.maintenance"
     private const val MAX_RECORDS = 5000
+    private const val MAX_ATTACHMENTS = 30
+    private val ID_RE = Regex("[A-Za-z0-9-]{1,64}")
+    private val ALLOWED_MIME = setOf("application/pdf", "image/jpeg", "image/png")
 
     val DEFAULT_SERVICES = listOf(
         "Troca de óleo do motor", "Filtro de óleo", "Filtro de ar", "Filtro de combustível",
@@ -24,6 +27,11 @@ object MaintenanceStore {
 
     class Item(val name: String, val note: String)
 
+    /** Anexo (foto ou PDF de nota fiscal). O arquivo local e o do Drive se chamam id + extensão. */
+    class Attachment(val id: String, val name: String, val mime: String, val size: Long) {
+        val fileName: String get() = id + "." + extFor(mime)
+    }
+
     class Record(
         val id: String,
         var date: Long,
@@ -34,7 +42,8 @@ object MaintenanceStore {
         var cost: Double,
         var note: String,
         var updatedAt: Long,
-        var deleted: Boolean
+        var deleted: Boolean,
+        var attachments: List<Attachment> = emptyList()
     )
 
     class Data {
@@ -47,6 +56,16 @@ object MaintenanceStore {
     private val lock = Any()
 
     fun newId(): String = UUID.randomUUID().toString()
+
+    fun extFor(mime: String): String = when (mime) {
+        "application/pdf" -> "pdf"
+        "image/png" -> "png"
+        else -> "jpg"
+    }
+
+    fun attachmentsDir(c: Context): File = File(c.filesDir, "attachments").also { it.mkdirs() }
+
+    fun attachmentFile(c: Context, a: Attachment): File = File(attachmentsDir(c), a.fileName)
 
     fun active(d: Data): List<Record> = d.records.filter { !it.deleted }.sortedByDescending { it.date }
 
@@ -77,10 +96,14 @@ object MaintenanceStore {
         d.records.forEach { r ->
             val items = JSONArray()
             r.items.forEach { items.put(JSONObject().put("name", it.name).put("note", it.note)) }
+            val atts = JSONArray()
+            r.attachments.forEach {
+                atts.put(JSONObject().put("id", it.id).put("name", it.name).put("mime", it.mime).put("size", it.size))
+            }
             recs.put(
                 JSONObject().put("id", r.id).put("date", r.date).put("km", r.km).put("items", items)
                     .put("place", r.place).put("payment", r.payment).put("cost", r.cost).put("note", r.note)
-                    .put("updatedAt", r.updatedAt).put("deleted", r.deleted)
+                    .put("updatedAt", r.updatedAt).put("deleted", r.deleted).put("attachments", atts)
             )
         }
         return JSONObject().put("format", FORMAT).put("version", 1).put("records", recs)
@@ -104,13 +127,25 @@ object MaintenanceStore {
                 val ij = itemsJson.getJSONObject(j)
                 items.add(Item(ij.getString("name").take(80), ij.optString("note", "").take(300)))
             }
+            val atts = ArrayList<Attachment>()
+            val attsJson = o.optJSONArray("attachments")
+            if (attsJson != null) {
+                for (k in 0 until minOf(attsJson.length(), MAX_ATTACHMENTS)) {
+                    val x = attsJson.getJSONObject(k)
+                    val id = x.getString("id")
+                    val mime = x.getString("mime")
+                    if (ID_RE.matches(id) && mime in ALLOWED_MIME) {
+                        atts.add(Attachment(id, x.optString("name", "anexo").take(120), mime, x.optLong("size", 0L).coerceAtLeast(0L)))
+                    }
+                }
+            }
             val cost = o.optDouble("cost", 0.0)
             d.records.add(
                 Record(
                     o.getString("id").take(64), o.getLong("date"), o.getInt("km").coerceIn(0, 3_000_000), items,
                     o.optString("place", "").take(80), o.optString("payment", "").take(60),
                     if (cost.isFinite() && cost >= 0.0) cost else 0.0,
-                    o.optString("note", "").take(1000), o.optLong("updatedAt", 0L), o.optBoolean("deleted", false)
+                    o.optString("note", "").take(1000), o.optLong("updatedAt", 0L), o.optBoolean("deleted", false), atts
                 )
             )
         }
