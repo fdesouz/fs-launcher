@@ -1,5 +1,7 @@
 package com.fabio.carlauncher
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
@@ -11,6 +13,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.hardware.input.InputManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -26,6 +30,10 @@ import kotlin.math.abs
 /**
  * Escurecimento global: camada preta/ambar translucida por cima de todos os apps (porte do FS-Dimmer).
  * Nao altera o brilho real da tela. Precisa da permissao "Sobrepor a outros apps".
+ *
+ * A transparencia fica na propria janela (LayoutParams.alpha), nao na view: o Android 12+ decide se deixa os
+ * toques passarem pela camada olhando a opacidade da janela, e bloqueia acima de 0,8. A camada so existe
+ * enquanto a intensidade for maior que zero.
  */
 class LauncherDimService : Service() {
     companion object {
@@ -36,6 +44,7 @@ class LauncherDimService : Service() {
 
     private lateinit var wm: WindowManager
     private var dim: View? = null
+    private var dimLp: WindowManager.LayoutParams? = null
     private var fab: LauncherDimFab? = null
     private var menu: View? = null
     private var anim: ValueAnimator? = null
@@ -51,6 +60,16 @@ class LauncherDimService : Service() {
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> h.post { refreshDim() } }
 
     private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
+
+    /** Maior opacidade que o sistema aceita numa camada que deixa os toques passarem (0,8 no Android 12+). */
+    private fun maxOpacity(): Float {
+        if (Build.VERSION.SDK_INT < 31) return 1f
+        return try {
+            (getSystemService(Context.INPUT_SERVICE) as InputManager).maximumObscuringOpacityForTouch.coerceAtMost(0.8f)
+        } catch (_: Exception) {
+            0.8f
+        }
+    }
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -82,9 +101,15 @@ class LauncherDimService : Service() {
         }
         if (permLost) { permLost = false; post(notif(false)) }
 
-        if (dim == null) addDim()
-        dim?.setBackgroundColor(p.tint())
-        animateTo(p.level() / 100f)
+        val target = (p.level() / 100f).coerceIn(0f, maxOpacity())
+        if (target < 0.004f && curAlpha < 0.004f) {
+            anim?.cancel()
+            removeDim()
+        } else {
+            if (dim == null) addDim()
+            dim?.setBackgroundColor(p.tint())
+            animateTo(target)
+        }
 
         if (p.fab) {
             if (p.isFabHidden()) {
@@ -113,14 +138,32 @@ class LauncherDimService : Service() {
         if (minutes > 0) h.postDelayed(reopen, minutes * 60_000L)
     }
 
+    private fun setWindowAlpha(a: Float) {
+        curAlpha = a
+        val v = dim ?: return
+        val lp = dimLp ?: return
+        lp.alpha = a
+        try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
+    }
+
     private fun animateTo(t: Float) {
-        if (abs(t - curAlpha) < 0.002f) return
-        anim?.cancel()
-        anim = ValueAnimator.ofFloat(curAlpha, t).apply {
-            duration = if (fast) 120 else 600
-            addUpdateListener { curAlpha = it.animatedValue as Float; dim?.alpha = curAlpha }
-            start()
+        if (abs(t - curAlpha) < 0.002f) {
+            if (t < 0.004f) removeDim()
+            return
         }
+        anim?.cancel()
+        val a = ValueAnimator.ofFloat(curAlpha, t)
+        a.duration = if (fast) 120 else 600
+        a.addUpdateListener { setWindowAlpha(it.animatedValue as Float) }
+        a.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+            override fun onAnimationCancel(animation: Animator) { cancelled = true }
+            override fun onAnimationEnd(animation: Animator) {
+                if (!cancelled && t < 0.004f) removeDim()
+            }
+        })
+        anim = a
+        a.start()
     }
 
     private fun toggle() {
@@ -146,7 +189,7 @@ class LauncherDimService : Service() {
     }
 
     private fun addDim() {
-        val v = View(this).apply { setBackgroundColor(Color.BLACK); alpha = curAlpha }
+        val v = View(this).apply { setBackgroundColor(Color.BLACK) }
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -157,8 +200,17 @@ class LauncherDimService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
+        lp.alpha = curAlpha
         wm.addView(v, lp)
         dim = v
+        dimLp = lp
+    }
+
+    private fun removeDim() {
+        dim?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        dim = null
+        dimLp = null
+        curAlpha = 0f
     }
 
     private fun addFab(p: LauncherDimPrefs): LauncherDimFab {
@@ -259,10 +311,10 @@ class LauncherDimService : Service() {
     }
 
     private fun removeAll() {
+        anim?.cancel()
         removeMenu()
         removeFab()
-        dim?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        dim = null
+        removeDim()
     }
 
     private fun post(n: Notification) =
@@ -298,7 +350,6 @@ class LauncherDimService : Service() {
         LauncherGlobalDim.running = false
         h.removeCallbacks(tick)
         h.removeCallbacks(reopen)
-        anim?.cancel()
         try { getSharedPreferences(LauncherDimPrefs.FILE, Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefListener) } catch (_: Exception) {}
         removeAll()
         super.onDestroy()
