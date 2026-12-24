@@ -15,7 +15,10 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
-/** Botao flutuante do escurecimento global: toque alterna dia/noite, segurar e arrastar ajusta a intensidade. */
+/**
+ * Botao flutuante do escurecimento global: toque alterna dia/noite, segurar e arrastar ajusta a intensidade,
+ * segurar parado por 5 segundos abre as configuracoes de escurecimento no launcher.
+ */
 class LauncherDimFab(
     c: Context,
     private val wm: WindowManager,
@@ -30,6 +33,7 @@ class LauncherDimFab(
         fun onAdjustEnd()
         fun onMoved(x: Int, y: Int)
         fun onMenu(x: Int, y: Int) {}
+        fun onSettings() {}
     }
 
     var night = false
@@ -48,6 +52,7 @@ class LauncherDimFab(
     private var homeX = 0
     private var xAnim: ValueAnimator? = null
 
+    // 0 = aguardando, 1 = arrastando o botao, 2 = ajustando a intensidade, 3 = abriu as configuracoes
     private var mode = 0
     private var downX = 0f
     private var downY = 0f
@@ -60,6 +65,7 @@ class LauncherDimFab(
 
     private val idle = Runnable { dock() }
     private val longPress = Runnable { startAdjust() }
+    private val settingsPress = Runnable { openSettings() }
 
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE60F172A.toInt() }
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -163,6 +169,18 @@ class LauncherDimFab(
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
+    /** 5 s com o dedo parado no botao, sem arrastar e sem mudar a intensidade. */
+    private fun openSettings() {
+        if (mode != 0 && !(mode == 2 && lastPct == adjStart)) return
+        val wasAdjusting = mode == 2
+        mode = 3
+        label = null
+        invalidate()
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        if (wasAdjusting) cb.onAdjustEnd()
+        cb.onSettings()
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val cx = width / 2f
         val cy = height / 2f
@@ -179,6 +197,7 @@ class LauncherDimFab(
                 downX = e.rawX; downY = e.rawY; lastY = e.rawY
                 mode = 0
                 postDelayed(longPress, 500)
+                postDelayed(settingsPress, 5000)
             }
             MotionEvent.ACTION_MOVE -> {
                 lastY = e.rawY
@@ -186,14 +205,15 @@ class LauncherDimFab(
                     val steps = ((e.rawY - refY) / (12 * d)).toInt()
                     val pct = (adjStart + steps * 5).coerceIn(0, 90)
                     if (pct != lastPct) {
+                        removeCallbacks(settingsPress)
                         lastPct = pct
                         label = "$pct%"
                         invalidate()
                         cb.onAdjust(pct)
                     }
-                } else {
+                } else if (mode != 3) {
                     if (mode == 0 && hypot(e.rawX - downX, e.rawY - downY) > slop) {
-                        removeCallbacks(longPress); mode = 1
+                        removeCallbacks(longPress); removeCallbacks(settingsPress); mode = 1
                     }
                     if (mode == 1) {
                         val dm = resources.displayMetrics
@@ -205,6 +225,7 @@ class LauncherDimFab(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
+                removeCallbacks(settingsPress)
                 val up = e.actionMasked == MotionEvent.ACTION_UP
                 when (mode) {
                     0 -> { if (up) cb.onTap(); if (docked) undock() else armIdle() }
@@ -221,6 +242,7 @@ class LauncherDimFab(
                         if (noChange) cb.onMenu(lp.x, lp.y)
                         if (docked) undock() else armIdle()
                     }
+                    3 -> { if (docked) undock() else armIdle() }
                 }
                 mode = 0
             }
@@ -229,7 +251,7 @@ class LauncherDimFab(
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(idle); removeCallbacks(longPress)
+        removeCallbacks(idle); removeCallbacks(longPress); removeCallbacks(settingsPress)
         xAnim?.cancel()
         super.onDetachedFromWindow()
     }

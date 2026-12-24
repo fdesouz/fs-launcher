@@ -131,6 +131,20 @@ class LauncherDimService : Service() {
         refreshDim()
     }
 
+    /** Traz o launcher para frente e pede que ele abra o menu de escurecimento. */
+    private fun openLauncherSettings() {
+        removeMenu()
+        LauncherDimRequest.send(this)
+        try {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            )
+        } catch (e: Exception) {
+            LauncherErrorLog.record(this, "Abrir configuracoes do escurecimento", e)
+        }
+    }
+
     private fun addDim() {
         val v = View(this).apply { setBackgroundColor(Color.BLACK); alpha = curAlpha }
         val lp = WindowManager.LayoutParams(
@@ -184,6 +198,8 @@ class LauncherDimService : Service() {
             }
 
             override fun onMenu(x: Int, y: Int) = showMenu(x, y)
+
+            override fun onSettings() = openLauncherSettings()
         }
         val f = LauncherDimFab(this, wm, lp, cb)
         wm.addView(f, lp)

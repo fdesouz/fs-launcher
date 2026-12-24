@@ -38,8 +38,28 @@ class LauncherNightDimmer(private val host: Activity, private val root: View, pr
     private var closed=false
     private val layout=View.OnLayoutChangeListener { _,_,_,_,_,_,_,_,_->refresh() }
     private val changed=SharedPreferences.OnSharedPreferenceChangeListener { _,_->refresh() }
-    init { root.overlay.add(shade);root.addOnLayoutChangeListener(layout);p.registerOnSharedPreferenceChangeListener(changed);refresh() }
+    // Pedido do botao flutuante (segurar 5 s): abre o menu do escurecimento global quando o launcher estiver na frente.
+    private val globalPrefs=host.getSharedPreferences(LauncherDimPrefs.FILE,Context.MODE_PRIVATE)
+    private var handledAt=0L
+    private var pendingOpen=false
+    private var openTries=0
+    private val globalChanged=SharedPreferences.OnSharedPreferenceChangeListener { _,key->if(key==LauncherDimRequest.KEY)checkRequest() }
+    init { root.overlay.add(shade);root.addOnLayoutChangeListener(layout);p.registerOnSharedPreferenceChangeListener(changed);globalPrefs.registerOnSharedPreferenceChangeListener(globalChanged);refresh();checkRequest() }
     private fun dp(n:Int)=(n*host.resources.displayMetrics.density+0.5f).toInt()
+    private fun checkRequest() {
+        if(closed)return
+        val at=LauncherDimRequest.at(host)
+        if(at<=handledAt || System.currentTimeMillis()-at>15_000L)return
+        handledAt=at;pendingOpen=true;openTries=0
+        root.postDelayed({openIfPending()},600)
+    }
+    private fun openIfPending() {
+        if(!pendingOpen||closed)return
+        if(!host.hasWindowFocus() && openTries<10){openTries++;root.postDelayed({openIfPending()},600);return}
+        pendingOpen=false
+        if(host.isFinishing||host.isDestroyed)return
+        LauncherGlobalDimUi(host,night){refresh()}.show()
+    }
     fun refresh() {
         if(closed)return
         val mode=p.getString("mode","auto")
@@ -56,7 +76,7 @@ class LauncherNightDimmer(private val host: Activity, private val root: View, pr
         LauncherGlobalDim.stop(host)
         refresh()
     }
-    fun destroy(){if(closed)return;closed=true;p.unregisterOnSharedPreferenceChangeListener(changed);root.removeOnLayoutChangeListener(layout);root.overlay.remove(shade)}
+    fun destroy(){if(closed)return;closed=true;p.unregisterOnSharedPreferenceChangeListener(changed);globalPrefs.unregisterOnSharedPreferenceChangeListener(globalChanged);root.removeOnLayoutChangeListener(layout);root.overlay.remove(shade)}
     fun showSettings(){
         val visible=p.getBoolean("quick_bar",true)
         val modes=arrayOf("off","manual","auto")
