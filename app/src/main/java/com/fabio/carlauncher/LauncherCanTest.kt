@@ -3,10 +3,12 @@ package com.fabio.carlauncher
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.ServiceConnection
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.database.ContentObserver
@@ -15,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
@@ -33,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap
 // Teste CAN da central: somente leitura. Descobre sozinho as acoes de broadcast dos apps da central,
 // registra o que muda no Android (ajustes, propriedades, broadcasts, teclas) e, no relatorio,
 // mostra para cada passo marcado quais mudancas aconteceram em volta dele.
+// O botao Sondar CarInfo so conecta ao servico do CarInfo e le o nome da interface; nao envia comandos.
 class LauncherCanTest(private val host: Activity) {
 
     private class Ev(val t: Long, val kind: String, val key: String, val text: String)
@@ -53,6 +57,7 @@ class LauncherCanTest(private val host: Activity) {
     @Volatile private var lastAcc: String = "sem leitura"
     @Volatile private var broadcastCount = 0
     @Volatile private var listened = 0
+    @Volatile private var canServices: List<String> = emptyList()
     private var worker: Thread? = null
     private var finder: Thread? = null
     private var receiver: BroadcastReceiver? = null
@@ -246,6 +251,10 @@ class LauncherCanTest(private val host: Activity) {
             val hcn = isHcnPackage(name)
             val comps = try { manifestComponents(ai) } catch (_: Throwable) { continue }
             scanned++
+            if (name == "com.hcn.autocan") {
+                canServices = comps.filter { it.kind == "service" }
+                    .map { if (it.name.startsWith(".")) name + it.name else it.name }
+            }
             for (c in comps) {
                 for (a in c.actions) {
                     if (actions.size >= 300) break
@@ -338,6 +347,47 @@ class LauncherCanTest(private val host: Activity) {
             observer = o
         } catch (e: Exception) {
             log("Falha ao observar ajustes: ${e.message}")
+        }
+    }
+
+    // ---------------------------------------------------------------- sonda do CarInfo
+
+    /** Conecta ao servico do CarInfo e registra o nome da interface dele. Nao envia nenhum comando. */
+    private fun probeCanService() {
+        val pkg = "com.hcn.autocan"
+        val targets = ArrayList<Intent>()
+        targets.add(Intent("com.hcn.autocan.CanService").setPackage(pkg))
+        for (cn in canServices) targets.add(Intent().setComponent(ComponentName(pkg, cn)))
+        log("SONDA: " + targets.size + " tentativas de conexao ao CarInfo (somente leitura, sem enviar comandos)")
+        val app = host.applicationContext
+        for (intent in targets) {
+            val label = intent.action ?: intent.component?.className ?: "?"
+            val conn = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                    val desc = try { binder?.interfaceDescriptor } catch (e: Exception) { "erro " + e.javaClass.simpleName }
+                    val alive = try { binder?.pingBinder() } catch (_: Exception) { null }
+                    val text = "SONDA conectou $label -> " + (name?.flattenToShortString() ?: "?") +
+                        " interface='" + desc + "' vivo=" + alive + " classe=" + (binder?.javaClass?.name ?: "?")
+                    log(text)
+                    event("sonda", "sonda:$label", text)
+                    ui.postDelayed({ try { app.unbindService(this) } catch (_: Exception) {} }, 3000L)
+                }
+
+                override fun onServiceDisconnected(name: ComponentName?) {
+                    log("SONDA desconectou $label")
+                }
+            }
+            try {
+                val ok = app.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+                log("SONDA bindService($label) = $ok")
+                if (!ok) {
+                    try { app.unbindService(conn) } catch (_: Exception) {}
+                }
+            } catch (e: SecurityException) {
+                log("SONDA recusada ($label): " + (e.message ?: "").take(120))
+            } catch (e: Exception) {
+                log("SONDA falhou ($label): " + e.javaClass.simpleName + " " + (e.message ?: "").take(100))
+            }
         }
     }
 
@@ -533,6 +583,7 @@ class LauncherCanTest(private val host: Activity) {
         val buttons = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(button("Marcar passo") { markStep() }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(button("Sondar CarInfo") { probeCanService() }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("Salvar .txt") { save() }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("Enviar") { share() }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("Fechar") { dialog?.dismiss() }, LinearLayout.LayoutParams(0, -2, 1f))

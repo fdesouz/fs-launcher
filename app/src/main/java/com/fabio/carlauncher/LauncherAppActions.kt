@@ -1,14 +1,19 @@
 package com.fabio.carlauncher
 
 import android.app.AlertDialog
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.text.InputType
 import android.widget.Toast
+import java.io.File
 
-// Acoes ao segurar um app na gaveta: abrir, colocar em card/atalho, renomear, informacoes e desinstalar.
+// Acoes ao segurar um app na gaveta: abrir, colocar em card/atalho, renomear, informacoes, exportar APK e desinstalar.
 
 internal fun MainActivity.appAlias(pkg: String): String? =
     prefs.getString("app_name_$pkg", null)?.takeIf { it.isNotBlank() }
@@ -37,6 +42,7 @@ internal fun MainActivity.showAppOptions(app: AppEntry) {
         actions.add { prefs.edit().remove("app_name_" + app.pkg).apply(); refreshDrawer() }
     }
     options.add("Informações do app"); actions.add { openAppInfo(app.pkg) }
+    options.add("Exportar APK"); actions.add { exportApk(app) }
     options.add(if (system) "Desinstalar (app do sistema)" else "Desinstalar")
     actions.add {
         if (system) {
@@ -49,6 +55,47 @@ internal fun MainActivity.showAppOptions(app: AppEntry) {
         .setItems(options.toTypedArray()) { _, i -> actions[i]() }
         .setNegativeButton("Fechar", null)
         .show()
+}
+
+/** Copia o APK instalado para Download/FS-Launcher, para consulta ou backup pessoal. */
+internal fun MainActivity.exportApk(app: AppEntry) {
+    val info = try {
+        packageManager.getApplicationInfo(app.pkg, 0)
+    } catch (e: Exception) {
+        Toast.makeText(this, "Não achei o app: " + e.message, Toast.LENGTH_LONG).show()
+        return
+    }
+    val src = File(info.sourceDir)
+    val version = try { packageManager.getPackageInfo(app.pkg, 0).versionName ?: "" } catch (_: Exception) { "" }
+    val name = (app.pkg + (if (version.isNotEmpty()) "-$version" else "") + ".apk").replace(Regex("[^A-Za-z0-9._-]"), "_")
+    Toast.makeText(this, "Exportando $name...", Toast.LENGTH_SHORT).show()
+    Thread {
+        try {
+            val where: String
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FS-Launcher")
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("não foi possível criar o arquivo")
+                val out = contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("não foi possível gravar o arquivo")
+                out.use { o -> src.inputStream().use { it.copyTo(o) } }
+                where = "Download/FS-Launcher/$name"
+            } else {
+                val dir = File(getExternalFilesDir(null), "apk")
+                dir.mkdirs()
+                val dest = File(dir, name)
+                src.copyTo(dest, true)
+                where = dest.absolutePath
+            }
+            runOnUiThread { Toast.makeText(this, "APK salvo em $where", Toast.LENGTH_LONG).show() }
+        } catch (e: Exception) {
+            runOnUiThread { Toast.makeText(this, "Não foi possível exportar: " + e.message, Toast.LENGTH_LONG).show() }
+        }
+    }.start()
 }
 
 internal fun MainActivity.chooseTileFor(app: AppEntry) {
