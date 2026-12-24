@@ -15,9 +15,16 @@ data class LauncherRadarEvent(val serial: Long, val point: LauncherRadarPoint, v
 object LauncherRadarStore {
     fun prefs(c: Context) = c.getSharedPreferences("launcher_radars", Context.MODE_PRIVATE)
     fun file(c: Context) = File(c.filesDir, "launcher-radars.json")
-    fun category(c: Context, type: Int): String = prefs(c).getString("category_$type", "generic") ?: "generic"
+    /** Códigos internos da base Pardal (a partir de 101). O significado é fixo e não depende de conferência manual. */
+    val pardalTypes = mapOf(101 to "fixed", 102 to "section", 103 to "light")
+    fun isPardal(types: Collection<Int>) = types.isNotEmpty() && types.all { it in pardalTypes }
+    fun category(c: Context, type: Int): String {
+        pardalTypes[type]?.let { return it }
+        return prefs(c).getString("category_$type", "generic") ?: "generic"
+    }
     fun categoryName(key: String) = when(key) {
         "fixed" -> "Radar fixo"
+        "section" -> "Radar de trecho"
         "mobile" -> "Ponto cadastrado de radar móvel"
         "light" -> "Semáforo com câmera"
         "combined" -> "Semáforo com radar"
@@ -26,7 +33,7 @@ object LauncherRadarStore {
         "bump" -> "Lombada"
         else -> "Ponto de alerta cadastrado"
     }
-    val categories = arrayOf("generic", "fixed", "mobile", "light", "combined", "police", "toll", "bump")
+    val categories = arrayOf("generic", "fixed", "section", "mobile", "light", "combined", "police", "toll", "bump")
     val primoTypes = mapOf(1 to "fixed", 3 to "light", 5 to "mobile", 11 to "combined", 12 to "toll", 17 to "police", 18 to "bump")
     fun categoryEnabled(c: Context, category: String): Boolean = prefs(c).getBoolean("alert_$category", true)
     fun applyPrimo(c: Context, types: Set<Int>) {
@@ -47,8 +54,9 @@ object LauncherRadarStore {
         val lines = text.removePrefix("\uFEFF").lineSequence().filter { it.isNotBlank() && !it.trimStart().startsWith("#") }.iterator()
         require(lines.hasNext()) { "Arquivo vazio" }
         val header = lines.next().split(',').map { it.trim().uppercase(java.util.Locale.ROOT) }
+        if (header.contains("LAT") && header.contains("LNG") && header.contains("KIND")) return parsePardal(lines, header)
         fun index(name: String) = header.indexOf(name)
-        require(listOf("X", "Y", "TYPE", "SPEED").all { index(it) >= 0 }) { "Esperado cabeçalho iGO: X,Y,TYPE,SPEED[,DIRTYPE,DIRECTION]. Não é leitor ASCII genérico." }
+        require(listOf("X", "Y", "TYPE", "SPEED").all { index(it) >= 0 }) { "Esperado cabeçalho iGO: X,Y,TYPE,SPEED[,DIRTYPE,DIRECTION] ou CSV do Pardal: lat,lng,kind,... Não é leitor ASCII genérico." }
         val points = mutableListOf<LauncherRadarPoint>(); val seen = hashSetOf<String>(); var ignored = 0
         while (lines.hasNext()) {
             require(points.size < 100000) { "Limite: 100 mil pontos" }
@@ -67,6 +75,40 @@ object LauncherRadarStore {
                 val unique = "$lat|$lon|$type|$speed|$dt|$direction"
                 if (!seen.add(unique)) { ignored++; continue }
                 points.add(LauncherRadarPoint(points.size, lat, lon, type, speed, dt, direction % 360))
+            } catch (_: Exception) { ignored++ }
+        }
+        require(points.isNotEmpty()) { "Nenhum ponto válido" }
+        return Parsed(points, ignored, points.groupingBy { it.type }.eachCount())
+    }
+
+    /**
+     * CSV do Pardal (radares.csv): lat,lng,kind,limit_kmh,source,active,end_lat,end_lng,direction_deg.
+     * A ordem é lat,lng (o iGO usa X=lon,Y=lat). Radares com active=0 não entram.
+     * direction_deg vazio vale para os dois sentidos ou sentido desconhecido: o aviso vale nos dois.
+     */
+    private fun parsePardal(lines: Iterator<String>, header: List<String>): Parsed {
+        fun index(name: String) = header.indexOf(name)
+        val points = mutableListOf<LauncherRadarPoint>(); val seen = hashSetOf<String>(); var ignored = 0
+        while (lines.hasNext()) {
+            require(points.size < 100000) { "Limite: 100 mil pontos" }
+            val row = lines.next().split(',').map { it.trim() }
+            try {
+                fun value(name: String): String = if (index(name) < 0) "" else row.getOrNull(index(name)) ?: ""
+                if (value("ACTIVE") == "0") { ignored++; continue }
+                val lat = value("LAT").toDouble(); val lon = value("LNG").toDouble()
+                val kind = value("KIND").uppercase(java.util.Locale.ROOT)
+                val type = if (kind == "FIXED") 101 else if (kind == "SECTION") 102 else if (kind == "RED_LIGHT") 103 else -1
+                if (type < 0) { ignored++; continue }
+                val limitText = value("LIMIT_KMH")
+                val speed = if (limitText.isBlank()) 0 else limitText.toDouble().roundToInt()
+                val dirText = value("DIRECTION_DEG")
+                val dt = if (dirText.isBlank()) 0 else 1
+                val direction = if (dt == 0) 0 else (dirText.toDouble().roundToInt() % 360 + 360) % 360
+                require(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0)
+                require(speed in 0..250)
+                val unique = "$lat|$lon|$type|$speed|$dt|$direction"
+                if (!seen.add(unique)) { ignored++; continue }
+                points.add(LauncherRadarPoint(points.size, lat, lon, type, speed, dt, direction))
             } catch (_: Exception) { ignored++ }
         }
         require(points.isNotEmpty()) { "Nenhum ponto válido" }
