@@ -14,11 +14,14 @@ import android.content.pm.PackageInfo
 import android.database.ContentObserver
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Binder
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Parcel
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
@@ -34,9 +37,9 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 // Teste CAN da central: somente leitura. Descobre sozinho as acoes de broadcast dos apps da central,
-// registra o que muda no Android (ajustes, propriedades, broadcasts, teclas) e, no relatorio,
-// mostra para cada passo marcado quais mudancas aconteceram em volta dele.
-// O botao Sondar CarInfo so conecta ao servico do CarInfo e le o nome da interface; nao envia comandos.
+// registra o que muda no Android (ajustes, propriedades, broadcasts, teclas), escuta os dados do CarInfo
+// (servico CanService: dados brutos e ar-condicionado) e, no relatorio, mostra para cada passo marcado
+// quais mudancas aconteceram em volta dele. Nenhum comando e enviado ao carro nem ao ar-condicionado.
 class LauncherCanTest(private val host: Activity) {
 
     private class Ev(val t: Long, val kind: String, val key: String, val text: String)
@@ -50,6 +53,23 @@ class LauncherCanTest(private val host: Activity) {
     private val counts = ConcurrentHashMap<String, Int>()
     private val muted = HashSet<String>()
     private val recentActions = LinkedHashMap<String, Long>()
+
+    // dados do CarInfo
+    private val carLast = ConcurrentHashMap<String, String>()
+    private val carLogged = ConcurrentHashMap<String, Int>()
+    @Volatile private var carEvents = 0
+    @Volatile private var carBytes = 0
+    @Volatile private var carStrings = 0
+    @Volatile private var carAir = 0
+    @Volatile private var lastCarAt = 0L
+    @Volatile private var carStatus = "nao iniciado"
+    @Volatile private var airStatus = "nao iniciado"
+    private var cConn: ServiceConnection? = null
+    private var aConn: ServiceConnection? = null
+    private var cService: IBinder? = null
+    private var aService: IBinder? = null
+    private var cCb: CarCb? = null
+    private var aCb: CarCb? = null
 
     @Volatile private var previous: Map<String, String> = emptyMap()
     @Volatile private var running = false
@@ -69,9 +89,20 @@ class LauncherCanTest(private val host: Activity) {
     private val propRegex = Regex("\\[(.*?)\\]: \\[(.*)\\]")
     private val androidNs = "http://schemas.android.com/apk/res/android"
 
+    private val pkgCan = "com.hcn.autocan"
+    private val clsCanService = "com.hcn.autocan.service.CanService"
+    private val actionData = "com.hcn.autocan.action.DATA_CTRL_SERVICE"
+    private val actionAir = "com.hcn.autocan.CanService"
+    private val descData = "com.hcn.autocan.aidl.ICustomDataServices"
+    private val descDataCb = "com.hcn.autocan.aidl.ICustomDataCallBack"
+    private val descAir = "com.hcn.autocan.aidl.IAirCtrlServices"
+    private val descAirCb = "com.hcn.autocan.aidl.IAirCallBack"
+
     private val baseActions = listOf(
         "android.mcu.device.action.ACC",
         "android.mcu.device.action.REVSTATUS",
+        "android.mcu.device.action.SILENCE_BUTTON",
+        "android.mcu.device.action.TELMUTE",
         "hcn.air.outdoor_temp",
         "ACTION_AIR_INFO"
     )
@@ -103,22 +134,33 @@ class LauncherCanTest(private val host: Activity) {
         "Cinto passageiro COLOCADO", "Cinto passageiro SOLTO",
         "Freio de mao PUXADO", "Freio de mao SOLTO",
         "Farol baixo LIGADO", "Farol baixo DESLIGADO", "Farol alto LIGADO", "Farol alto DESLIGADO",
+        "Farol de neblina LIGADO", "Farol de neblina DESLIGADO",
         "Pisca ESQUERDO ligado", "Pisca DIREITO ligado", "Pisca de alerta LIGADO", "Piscas DESLIGADOS",
         "Re engatada", "Re desengatada",
-        "Botao do volante (vou apertar um)", "Nenhuma acao (marca de referencia)"
+        "Marcha P", "Marcha R", "Marcha N", "Marcha D",
+        "Andando devagar (cerca de 20 km/h)", "Andando (cerca de 40 km/h)", "Parei de novo",
+        "Pedal do freio PRESSIONADO", "Pedal do freio SOLTO", "Acelerando forte",
+        "Ar: A/C ligado", "Ar: A/C desligado", "Ar: temperatura +1", "Ar: temperatura -1",
+        "Ar: ventilador +1", "Ar: ventilador -1", "Ar: recirculacao interna", "Ar: ar externo",
+        "Ar: AUTO", "Ar: desembacar dianteiro", "Ar: desembacar traseiro",
+        "Ar: direcao rosto", "Ar: direcao pes", "Ar: direcao para-brisa",
+        "Limpador de para-brisa", "Luz interna / leitura", "Buzina (um toque)",
+        "Travar portas", "Destravar portas", "Vidro: abaixar um", "Vidro: subir um",
+        "Botao do volante (vou apertar um)", "Volume do volante +", "Volume do volante -",
+        "Nenhuma acao (marca de referencia)"
     )
 
     private fun log(line: String) {
         synchronized(lines) {
             lines.add(stamp.format(Date()) + " " + line)
-            while (lines.size > 4000) lines.removeAt(0)
+            while (lines.size > 12000) lines.removeAt(0)
         }
     }
 
     private fun event(kind: String, key: String, text: String) {
         synchronized(events) {
             events.add(Ev(System.currentTimeMillis(), kind, key, text))
-            while (events.size > 8000) events.removeAt(0)
+            while (events.size > 20000) events.removeAt(0)
         }
     }
 
@@ -251,7 +293,7 @@ class LauncherCanTest(private val host: Activity) {
             val hcn = isHcnPackage(name)
             val comps = try { manifestComponents(ai) } catch (_: Throwable) { continue }
             scanned++
-            if (name == "com.hcn.autocan") {
+            if (name == pkgCan) {
                 canServices = comps.filter { it.kind == "service" }
                     .map { if (it.name.startsWith(".")) name + it.name else it.name }
             }
@@ -264,7 +306,7 @@ class LauncherCanTest(private val host: Activity) {
             }
             if (hcn && report.length < 30000) {
                 report.append("-- ").append(name).append(' ').append(p.versionName ?: "").append('\n')
-                val full = name == "com.hcn.autocan"
+                val full = name == pkgCan
                 for (c in comps) {
                     if (!full && c.actions.isEmpty()) continue
                     report.append("   ").append(c.kind).append(' ').append(c.name)
@@ -350,14 +392,187 @@ class LauncherCanTest(private val host: Activity) {
         }
     }
 
+    // ---------------------------------------------------------------- ouvir o CarInfo (somente leitura)
+
+    private fun hex(b: ByteArray, max: Int = 96): String {
+        val n = minOf(b.size, max)
+        val sb = StringBuilder()
+        for (i in 0 until n) {
+            if (i > 0) sb.append(' ')
+            sb.append(String.format(Locale.US, "%02X", b[i].toInt() and 0xFF))
+        }
+        if (b.size > max) sb.append(" ...")
+        return sb.toString()
+    }
+
+    private fun carEvent(kind: String, key: String, payload: String, display: String) {
+        carEvents++
+        lastCarAt = SystemClock.elapsedRealtime()
+        if (carLast[key] == payload) return
+        carLast[key] = payload
+        val n = (carLogged[key] ?: 0) + 1
+        carLogged[key] = n
+        if (n > 150) return
+        val text = "CARINFO $kind $display"
+        log(text)
+        event("carinfo", key, text)
+    }
+
+    /** Receptor de eventos do CarInfo: so le e registra; responde ao servico sem erro. */
+    private inner class CarCb(val descriptor: String, val kind: String) : Binder() {
+        init {
+            attachInterface(null, descriptor)
+        }
+
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            val oneway = (flags and IBinder.FLAG_ONEWAY) != 0
+            try {
+                if (kind == "custom" && code == 1) {
+                    data.enforceInterface(descriptor)
+                    val s = data.readString() ?: ""
+                    carStrings++
+                    carEvent("texto", "s:" + s.take(10), s, s.take(200))
+                } else if (kind == "custom" && code == 2) {
+                    data.enforceInterface(descriptor)
+                    val b = data.createByteArray() ?: ByteArray(0)
+                    carBytes++
+                    val id = if (b.size >= 2) hex(b.copyOfRange(0, 2)) else hex(b)
+                    carEvent("bytes", "b:$id", hex(b, 400), "(" + b.size + " B) " + hex(b))
+                } else if (kind == "air" && code == 1) {
+                    data.enforceInterface(descriptor)
+                    val raw = data.marshall()
+                    carAir++
+                    carEvent("ar", "air", hex(raw, 400), "ar-condicionado (" + raw.size + " B) " + hex(raw, 160))
+                } else {
+                    return super.onTransact(code, data, reply, flags)
+                }
+            } catch (e: Throwable) {
+                log("CARINFO erro no callback (" + kind + " " + code + "): " + e.javaClass.simpleName + " " + (e.message ?: "").take(80))
+            }
+            if (!oneway) reply?.writeNoException()
+            return true
+        }
+    }
+
+    private fun transactCallback(binder: IBinder, desc: String, code: Int, cb: IBinder): String {
+        val d = Parcel.obtain()
+        val r = Parcel.obtain()
+        return try {
+            d.writeInterfaceToken(desc)
+            d.writeStrongBinder(cb)
+            binder.transact(code, d, r, 0)
+            r.readException()
+            "ok"
+        } catch (e: Throwable) {
+            e.javaClass.simpleName + " " + (e.message ?: "").take(80)
+        } finally {
+            d.recycle()
+            r.recycle()
+        }
+    }
+
+    private fun bindListener(action: String, expected: String, code: Int, cb: CarCb, isAir: Boolean): ServiceConnection? {
+        val app = host.applicationContext
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                val desc = try { binder?.interfaceDescriptor } catch (e: Exception) { null }
+                log("OUVIR " + (if (isAir) "ar" else "dados") + ": conectado interface='" + desc + "'")
+                if (binder == null || desc != expected) {
+                    if (isAir) airStatus = "interface inesperada" else carStatus = "interface inesperada"
+                    return
+                }
+                if (isAir) aService = binder else cService = binder
+                Thread {
+                    val res = transactCallback(binder, expected, code, cb)
+                    log("OUVIR " + (if (isAir) "ar" else "dados") + ": registro do receptor = " + res)
+                    val st = if (res == "ok") "ouvindo" else "falhou: $res"
+                    if (isAir) airStatus = st else carStatus = st
+                }.start()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {
+                log("OUVIR " + (if (isAir) "ar" else "dados") + ": desconectou")
+                if (isAir) airStatus = "desconectado" else carStatus = "desconectado"
+            }
+        }
+        val intent = Intent().setComponent(ComponentName(pkgCan, clsCanService)).setAction(action)
+        return try {
+            val ok = app.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+            log("OUVIR " + (if (isAir) "ar" else "dados") + ": bindService = " + ok)
+            if (!ok) {
+                try { app.unbindService(conn) } catch (_: Exception) {}
+                if (isAir) airStatus = "recusado" else carStatus = "recusado"
+                null
+            } else {
+                conn
+            }
+        } catch (e: SecurityException) {
+            log("OUVIR recusado: " + (e.message ?: "").take(100))
+            if (isAir) airStatus = "sem permissao" else carStatus = "sem permissao"
+            null
+        } catch (e: Exception) {
+            log("OUVIR falhou: " + e.javaClass.simpleName + " " + (e.message ?: "").take(80))
+            null
+        }
+    }
+
+    private fun listenCarInfo() {
+        if (cConn != null || aConn != null) {
+            log("OUVIR: ja esta ouvindo")
+            return
+        }
+        log("OUVIR: conectando ao CarInfo (so le; nenhum comando e enviado)")
+        val dataCb = CarCb(descDataCb, "custom")
+        val airCb = CarCb(descAirCb, "air")
+        cCb = dataCb
+        aCb = airCb
+        carStatus = "conectando"
+        airStatus = "conectando"
+        cConn = bindListener(actionData, descData, 3, dataCb, false)
+        aConn = bindListener(actionAir, descAir, 2, airCb, true)
+    }
+
+    private fun stopCarListen() {
+        val app = host.applicationContext
+        val cs = cService
+        val cc = cCb
+        val asv = aService
+        val ac = aCb
+        val c1 = cConn
+        val c2 = aConn
+        cConn = null
+        aConn = null
+        cService = null
+        aService = null
+        cCb = null
+        aCb = null
+        Thread {
+            try { if (cs != null && cc != null) transactCallback(cs, descData, 4, cc) } catch (_: Throwable) {}
+            try { if (asv != null && ac != null) transactCallback(asv, descAir, 3, ac) } catch (_: Throwable) {}
+            ui.post {
+                try { c1?.let { app.unbindService(it) } } catch (_: Exception) {}
+                try { c2?.let { app.unbindService(it) } } catch (_: Exception) {}
+            }
+        }.start()
+    }
+
+    private fun carSummary(): String {
+        if (carLast.isEmpty()) return "nenhum evento recebido\n"
+        val sb = StringBuilder()
+        for (k in carLast.keys.sorted()) {
+            sb.append(k).append("  mudancas=").append(carLogged[k] ?: 0)
+                .append("  ultimo=").append((carLast[k] ?: "").take(160)).append('\n')
+        }
+        return sb.toString()
+    }
+
     // ---------------------------------------------------------------- sonda do CarInfo
 
     /** Conecta ao servico do CarInfo e registra o nome da interface dele. Nao envia nenhum comando. */
     private fun probeCanService() {
-        val pkg = "com.hcn.autocan"
         val targets = ArrayList<Intent>()
-        targets.add(Intent("com.hcn.autocan.CanService").setPackage(pkg))
-        for (cn in canServices) targets.add(Intent().setComponent(ComponentName(pkg, cn)))
+        targets.add(Intent(actionAir).setPackage(pkgCan))
+        for (cn in canServices) targets.add(Intent().setComponent(ComponentName(pkgCan, cn)))
         log("SONDA: " + targets.size + " tentativas de conexao ao CarInfo (somente leitura, sem enviar comandos)")
         val app = host.applicationContext
         for (intent in targets) {
@@ -401,7 +616,7 @@ class LauncherCanTest(private val host: Activity) {
         sb.append("Android ").append(Build.VERSION.RELEASE).append(" / API ").append(Build.VERSION.SDK_INT).append('\n')
         sb.append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
         try {
-            val pi = host.packageManager.getPackageInfo("com.hcn.autocan", 0)
+            val pi = host.packageManager.getPackageInfo(pkgCan, 0)
             sb.append("CarInfo (com.hcn.autocan): ").append(pi.versionName).append('\n')
         } catch (_: Exception) {
             sb.append("CarInfo (com.hcn.autocan): nao encontrado\n")
@@ -426,10 +641,13 @@ class LauncherCanTest(private val host: Activity) {
             else -> "$b (alto: farol apagado?)"
         }
         val recent = synchronized(recentActions) { recentActions.keys.toList() }
+        val ago = if (lastCarAt == 0L) "nunca" else ((SystemClock.elapsedRealtime() - lastCarAt) / 1000).toString() + " s atras"
         return "Reconhecido agora\n" +
             "Re: $lastRev\n" +
             "ACC: $lastAcc\n" +
             "Brilho da central: $lamp\n" +
+            "CarInfo dados: $carStatus | ar: $airStatus\n" +
+            "CarInfo eventos: $carEvents (bytes $carBytes, texto $carStrings, ar $carAir), ultimo $ago\n" +
             "Broadcasts: $broadcastCount em $listened acoes escutadas" +
             (if (recent.isEmpty()) "" else "\nUltimas: " + recent.joinToString(", ") { it.substringAfterLast('.') })
     }
@@ -448,9 +666,9 @@ class LauncherCanTest(private val host: Activity) {
             }
             sb.append(">>> ").append(label).append('\n')
             if (seen.isEmpty()) sb.append("    nada mudou nos canais lidos\n")
-            for (e in seen.values.take(10)) {
+            for (e in seen.values.take(14)) {
                 val off = (e.t - t) / 1000.0
-                sb.append("    ").append(String.format(Locale.US, "%+.1f s", off)).append("  ").append(e.text.take(140)).append('\n')
+                sb.append("    ").append(String.format(Locale.US, "%+.1f s", off)).append("  ").append(e.text.take(180)).append('\n')
             }
         }
         return sb.toString()
@@ -471,12 +689,13 @@ class LauncherCanTest(private val host: Activity) {
         val sb = StringBuilder(header())
         sb.append("\n== ").append(liveText().replace("\n", "\n   ")).append('\n')
         sb.append("\n== Candidatos por passo (automatico: 8 s antes ate 12 s depois) ==\n").append(candidates())
+        sb.append("\n== CarInfo: resumo dos dados recebidos ==\n").append(carSummary())
         sb.append("\n== Descoberta dos apps da central ==\n")
         synchronized(discovery) { sb.append(if (discovery.isEmpty()) "ainda em andamento\n" else discovery.toString()) }
         sb.append("\n== Chaves relevantes no estado final ==\n").append(relevantNow())
         sb.append("\n== Registro (mais antigo primeiro) ==\n")
         synchronized(lines) { for (l in lines) sb.append(l).append('\n') }
-        return sb.toString().take(300000)
+        return sb.toString().take(900000)
     }
 
     private fun share() {
@@ -536,6 +755,7 @@ class LauncherCanTest(private val host: Activity) {
 
     private fun stop() {
         running = false
+        stopCarListen()
         try { receiver?.let { host.unregisterReceiver(it) } } catch (_: Exception) {}
         receiver = null
         try { observer?.let { host.contentResolver.unregisterContentObserver(it) } } catch (_: Exception) {}
@@ -561,7 +781,7 @@ class LauncherCanTest(private val host: Activity) {
 
         val info = TextView(host).apply {
             text = "Deixe esta tela aberta. Faca a acao no carro e toque em Marcar passo logo antes ou depois (o relatorio olha 8 s antes e 12 s depois). " +
-                "Depois use Salvar .txt ou Enviar. Nada e gravado no carro."
+                "O teste ja ouve o CarInfo sozinho. Depois use Salvar .txt ou Enviar. Nada e gravado nem enviado ao carro."
             textSize = 12f
         }
         val live = TextView(host).apply {
@@ -580,10 +800,14 @@ class LauncherCanTest(private val host: Activity) {
         logView = tv
         scroll = sv
 
-        val buttons = LinearLayout(host).apply {
+        val row1 = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(button("Marcar passo") { markStep() }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(button("Ouvir CarInfo") { listenCarInfo() }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("Sondar CarInfo") { probeCanService() }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        val row2 = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
             addView(button("Salvar .txt") { save() }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("Enviar") { share() }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("Fechar") { dialog?.dismiss() }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -594,7 +818,8 @@ class LauncherCanTest(private val host: Activity) {
             addView(info, LinearLayout.LayoutParams(-1, -2))
             addView(live, LinearLayout.LayoutParams(-1, -2))
             addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(buttons, LinearLayout.LayoutParams(-1, -2))
+            addView(row1, LinearLayout.LayoutParams(-1, -2))
+            addView(row2, LinearLayout.LayoutParams(-1, -2))
         }
 
         val dlg = AlertDialog.Builder(host).setTitle("Teste CAN da central").setView(root).create()
@@ -625,6 +850,7 @@ class LauncherCanTest(private val host: Activity) {
                 previous = now
             }
         }, "Launcher-CanTest").apply { isDaemon = true; start() }
+        ui.postDelayed({ if (running) listenCarInfo() }, 1500L)
         refresh()
     }
 }
