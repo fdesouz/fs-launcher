@@ -13,6 +13,10 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.database.ContentObserver
 import android.graphics.Typeface
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
@@ -54,7 +58,8 @@ private class CarInfoCallback(
 
 // Teste CAN da central: somente leitura. Descobre sozinho as acoes de broadcast dos apps da central,
 // registra o que muda no Android (ajustes, propriedades, broadcasts, teclas), ouve os dados do CarInfo
-// (servico exportado, so registra callbacks) e, no relatorio, mostra para cada passo o que mudou em volta.
+// (servico exportado, so registra callbacks), acompanha as sessoes de midia (Zlink, CarPlay, Android Auto)
+// e, no relatorio, mostra para cada passo o que mudou em volta.
 class LauncherCanTest(private val host: Activity) {
 
     private class Ev(val t: Long, val kind: String, val key: String, val text: String)
@@ -70,6 +75,7 @@ class LauncherCanTest(private val host: Activity) {
     private val stepMarks = ArrayList<Pair<Long, String>>()
     private val discovery = StringBuilder()
     private val carInfoNotes = StringBuilder()
+    private val mediaNotes = StringBuilder()
     private val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private val ui = Handler(Looper.getMainLooper())
     private val counts = ConcurrentHashMap<String, Int>()
@@ -77,6 +83,7 @@ class LauncherCanTest(private val host: Activity) {
     private val recentActions = LinkedHashMap<String, Long>()
     private val lastPayload = HashMap<String, ByteArray>()
     private val lastText = HashMap<String, String>()
+    private val lastSession = HashMap<String, String>()
     private val regs = ArrayList<Reg>()
     private val conns = ArrayList<ServiceConnection>()
 
@@ -90,6 +97,9 @@ class LauncherCanTest(private val host: Activity) {
     @Volatile private var dataEvents = 0
     @Volatile private var airEvents = 0
     @Volatile private var sameEvents = 0
+    @Volatile private var mediaNow: String = "sem leitura"
+    @Volatile private var mediaChanges = 0
+    @Volatile private var lastAudio: String = ""
     private var worker: Thread? = null
     private var finder: Thread? = null
     private var receiver: BroadcastReceiver? = null
@@ -134,6 +144,8 @@ class LauncherCanTest(private val host: Activity) {
 
     private val steps = arrayOf(
         "Nenhuma acao (marca de referencia)",
+        "Musica INICIADA (Zlink / CarPlay / Android Auto)", "Musica PAUSADA", "Proxima faixa", "Faixa anterior",
+        "Troquei de app de musica", "Chamada recebida", "Chamada encerrada",
         "Porta motorista ABERTA", "Porta motorista FECHADA",
         "Porta passageiro ABERTA", "Porta passageiro FECHADA",
         "Portas traseiras abertas/fechadas", "Porta-malas ABERTO", "Porta-malas FECHADO",
@@ -150,7 +162,7 @@ class LauncherCanTest(private val host: Activity) {
         "Vidro abrindo/fechando", "Limpador de para-brisa LIGADO",
         "A/C LIGADO", "A/C DESLIGADO", "Temperatura do ar AUMENTADA", "Temperatura do ar DIMINUIDA",
         "Ventilador AUMENTADO", "Ventilador DIMINUIDO", "Recirculacao LIGADA", "Recirculacao DESLIGADA",
-        "Desembaçador ligado", "Direcao do ar mudada",
+        "Desembacador ligado", "Direcao do ar mudada",
         "Botao do volante (vou apertar um)", "Volume + do volante", "Volume - do volante"
     )
 
@@ -237,12 +249,99 @@ class LauncherCanTest(private val host: Activity) {
         return sb.toString().take(300)
     }
 
+    // ---------------------------------------------------------------- midia (Zlink, CarPlay, Android Auto)
+
+    private fun stateName(s: Int?): String = when (s) {
+        PlaybackState.STATE_PLAYING -> "PLAYING"
+        PlaybackState.STATE_PAUSED -> "PAUSED"
+        PlaybackState.STATE_STOPPED -> "STOPPED"
+        PlaybackState.STATE_BUFFERING -> "BUFFERING"
+        PlaybackState.STATE_NONE, null -> "NONE"
+        else -> "estado $s"
+    }
+
+    private fun mediaNote(text: String) {
+        log(text)
+        synchronized(mediaNotes) { if (mediaNotes.length < 12000) mediaNotes.append(stamp.format(Date())).append(' ').append(text).append('\n') }
+    }
+
+    /** Lista as sessoes de midia ativas e o audio em reproducao; registra so o que mudou. */
+    private fun pollMedia() {
+        val flat = Settings.Secure.getString(host.contentResolver, "enabled_notification_listeners") ?: ""
+        val access = flat.contains(host.packageName)
+        val shown = ArrayList<String>()
+        try {
+            val msm = host.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+            val list = msm.getActiveSessions(ComponentName(host, MediaListener::class.java))
+            val seen = HashSet<String>()
+            for (c in list) {
+                val md = c.metadata
+                val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+                val album = md?.getString(MediaMetadata.METADATA_KEY_ALBUM)
+                val hasArt = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null || md?.getBitmap(MediaMetadata.METADATA_KEY_ART) != null
+                val st = c.playbackState
+                val actions = if (st != null) "0x" + java.lang.Long.toHexString(st.actions) else "-"
+                val text = "SESSAO " + c.packageName + " estado=" + stateName(st?.state) + " titulo='" + (title ?: "") + "' artista='" + (artist ?: "") +
+                    "' album='" + (album ?: "") + "' capa=" + hasArt + " acoes=" + actions + " tag=" + (c.tag ?: "")
+                shown.add(c.packageName + " " + stateName(st?.state) + " " + (title ?: "-") + " / " + (artist ?: "-"))
+                seen.add(c.packageName)
+                val prev = lastSession[c.packageName]
+                if (prev != text) {
+                    lastSession[c.packageName] = text
+                    mediaChanges++
+                    mediaNote(text)
+                    event("midia", "media:" + c.packageName, text)
+                }
+            }
+            for (p in lastSession.keys.toList()) {
+                if (p !in seen && lastSession[p] != "fechada") {
+                    lastSession[p] = "fechada"
+                    mediaChanges++
+                    mediaNote("SESSAO $p encerrada")
+                    event("midia", "media:$p", "SESSAO $p encerrada")
+                }
+            }
+            if (list.isEmpty() && lastSession.isEmpty()) lastSession["-"] = "nenhuma"
+        } catch (e: SecurityException) {
+            shown.add("sem acesso as notificacoes")
+            if (lastSession["!erro"] == null) {
+                lastSession["!erro"] = "x"
+                mediaNote("MIDIA: sem acesso as notificacoes (" + (e.message ?: "").take(80) + "). Ative o acesso do FS-Launcher em Acesso a notificacoes.")
+            }
+        } catch (e: Exception) {
+            if (lastSession["!falha"] == null) {
+                lastSession["!falha"] = "x"
+                mediaNote("MIDIA: falha ao listar sessoes: " + e.javaClass.simpleName + " " + (e.message ?: "").take(80))
+            }
+        }
+        try {
+            val am = host.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val sb = StringBuilder("musicAtiva=").append(am.isMusicActive)
+            if (Build.VERSION.SDK_INT >= 26) {
+                for (cfg in am.activePlaybackConfigurations) {
+                    val a = cfg.audioAttributes
+                    sb.append(" [uso=").append(a.usage).append(" conteudo=").append(a.contentType).append(']')
+                }
+            }
+            val audio = sb.toString()
+            if (audio != lastAudio) {
+                lastAudio = audio
+                mediaChanges++
+                mediaNote("AUDIO $audio")
+                event("midia", "audio", "AUDIO $audio")
+            }
+        } catch (_: Exception) {
+        }
+        mediaNow = (if (access) "" else "(sem acesso as notificacoes) ") + (if (shown.isEmpty()) "nenhuma sessao" else shown.joinToString(" | ")) + " | " + lastAudio
+    }
+
     // ---------------------------------------------------------------- descoberta automatica
 
     private fun isHcnPackage(name: String): Boolean {
         val n = name.lowercase(Locale.US)
         return n.contains("hcn") || n.contains("autocan") || n.contains("canbus") || n.contains("mcu") ||
-            n.contains("hiworld") || n.startsWith("com.auto.")
+            n.contains("hiworld") || n.startsWith("com.auto.") || n.contains("zjinnova") || n.contains("zlink")
     }
 
     private fun skipAction(a: String): Boolean = skipPrefixes.any { a.startsWith(it) }
@@ -555,6 +654,13 @@ class LauncherCanTest(private val host: Activity) {
 
     // ---------------------------------------------------------------- relatorio
 
+    private fun packageLine(pkg: String): String = try {
+        val pi = host.packageManager.getPackageInfo(pkg, 0)
+        "$pkg: " + (pi.versionName ?: "?")
+    } catch (_: Exception) {
+        "$pkg: nao instalado"
+    }
+
     private fun header(): String {
         val sb = StringBuilder()
         sb.append("FS-Launcher - teste CAN da central\n")
@@ -568,6 +674,7 @@ class LauncherCanTest(private val host: Activity) {
         } catch (_: Exception) {
             sb.append("CarInfo (com.hcn.autocan): nao encontrado\n")
         }
+        for (p in listOf("com.zjinnova.zlink", "com.google.android.projection.gearhead", "com.hcn.mediaservice", "com.hcn.AutoMediaPlayer")) sb.append(packageLine(p)).append('\n')
         for (k in listOf("ro.vendor.certificate", "persist.sys.hcnport", "persist.sys.customer", "ro.board.platform", "ro.build.fingerprint")) {
             sb.append(k).append(" = ").append(previous["prop:$k"] ?: "-").append('\n')
         }
@@ -600,6 +707,7 @@ class LauncherCanTest(private val host: Activity) {
             "Brilho da central: $lamp\n" +
             "Velocidade CAN: " + settingNow("car_speed_value") + "  Marcha CAN: " + settingNow("key_can_gear") + "\n" +
             "CarInfo: dados $dataEvents, ar $airEvents, repetidos $sameEvents\n" +
+            "Midia: " + mediaNow.take(160) + "\n" +
             "Broadcasts: $broadcastCount em $listened acoes escutadas" +
             (if (recent.isEmpty()) "" else "\nUltimas: " + recent.joinToString(", ") { it.substringAfterLast('.') })
     }
@@ -627,7 +735,7 @@ class LauncherCanTest(private val host: Activity) {
     }
 
     private fun relevantNow(): String {
-        val words = listOf("cem", "car_", "door", "belt", "brake", "gear", "hcn", "can_", "fuel", "odo", "mile", "light", "lamp", "turn", "speed", "outdoor", "air")
+        val words = listOf("cem", "car_", "door", "belt", "brake", "gear", "hcn", "can_", "fuel", "odo", "mile", "light", "lamp", "turn", "speed", "outdoor", "air", "zlink", "zjinnova", "carplay", "projection")
         val sb = StringBuilder()
         for ((k, v) in previous.toSortedMap()) {
             if (k.startsWith("prop:ro.")) continue
@@ -646,9 +754,20 @@ class LauncherCanTest(private val host: Activity) {
         return sb.toString()
     }
 
+    private fun mediaSummary(): String {
+        val sb = StringBuilder()
+        val flat = Settings.Secure.getString(host.contentResolver, "enabled_notification_listeners") ?: ""
+        sb.append("Acesso do FS-Launcher as notificacoes: ").append(if (flat.contains(host.packageName)) "ligado" else "DESLIGADO").append('\n')
+        sb.append("Mudancas de midia registradas: ").append(mediaChanges).append('\n')
+        sb.append("Agora: ").append(mediaNow).append('\n')
+        synchronized(mediaNotes) { sb.append(mediaNotes) }
+        return sb.toString()
+    }
+
     private fun buildReport(): String {
         val sb = StringBuilder(header())
         sb.append("\n== ").append(liveText().replace("\n", "\n   ")).append('\n')
+        sb.append("\n== Midia (sessoes e audio) ==\n").append(mediaSummary())
         sb.append("\n== CarInfo ouvido (servico exportado, somente callbacks) ==\n").append(carInfoSummary())
         sb.append("\n== Candidatos por passo (automatico: 8 s antes ate 12 s depois) ==\n").append(candidates())
         sb.append("\n== Descoberta dos apps da central ==\n")
@@ -742,8 +861,8 @@ class LauncherCanTest(private val host: Activity) {
 
         val info = TextView(host).apply {
             text = "Deixe esta tela aberta, tambem enquanto dirige (nao mexa no celular com o carro andando: marque os passos parado). " +
-                "Faca a acao no carro e toque em Marcar passo logo antes ou depois. " +
-                "O teste ja ouve o CarInfo (dados e ar-condicionado). Depois use Salvar .txt ou Enviar. Nada e enviado ao carro."
+                "Para a musica: abra o Zlink (CarPlay ou Android Auto), toque uma faixa e marque Musica INICIADA; depois pause e pule faixas. " +
+                "O teste ouve o CarInfo e as sessoes de midia. Depois use Salvar .txt ou Enviar. Nada e enviado ao carro."
             textSize = 12f
         }
         val live = TextView(host).apply {
@@ -805,6 +924,7 @@ class LauncherCanTest(private val host: Activity) {
                 val now = snapshot()
                 diff(previous, now)
                 previous = now
+                try { pollMedia() } catch (_: Throwable) {}
             }
         }, "Launcher-CanTest").apply { isDaemon = true; start() }
         ui.postDelayed({ if (running) listenCarInfo() }, 1500L)
