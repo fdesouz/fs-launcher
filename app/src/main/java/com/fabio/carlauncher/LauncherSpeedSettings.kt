@@ -3,11 +3,14 @@ package com.fabio.carlauncher
 import android.content.Context
 import android.location.Location
 import android.location.LocationManager
+import android.os.SystemClock
 
 object LauncherSpeedSettings {
     /** O limite pego de um radar vale por no maximo este tempo e esta distancia do ponto onde foi aplicado. */
     private const val AUTO_MAX_MS = 10 * 60_000L
     private const val AUTO_MAX_M = 3500f
+    /** Abaixo desta fracao do limite do radar, o carro provavelmente esta em outra via (marginal, rua paralela). */
+    private const val MIN_SPEED_FRACTION = 0.5f
 
     private fun prefs(c: Context) = c.getSharedPreferences("launcher_speed", Context.MODE_PRIVATE)
     private fun legacy(c: Context) = c.getSharedPreferences("launcher_extras", Context.MODE_PRIVATE)
@@ -77,6 +80,10 @@ object LauncherSpeedSettings {
         if (radarLimit !in 20..250) return
         if (mode(c) != "auto") return
         val loc = lastLocation(c)
+        // Velocidade muito abaixo do limite do radar: provavelmente outra via. O aviso do radar continua, so o limite nao muda.
+        if (loc != null && loc.hasSpeed() && SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos in 0L..5_000_000_000L &&
+            loc.speed * 3.6f < radarLimit * MIN_SPEED_FRACTION
+        ) return
         val e = prefs(c).edit().putInt("auto_limit", radarLimit).putLong("auto_at", System.currentTimeMillis())
         if (loc != null) e.putString("auto_lat", loc.latitude.toString()).putString("auto_lon", loc.longitude.toString())
         else e.remove("auto_lat").remove("auto_lon")
