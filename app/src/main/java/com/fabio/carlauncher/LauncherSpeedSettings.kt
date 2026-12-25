@@ -1,10 +1,22 @@
 package com.fabio.carlauncher
 
 import android.content.Context
+import android.location.Location
+import android.location.LocationManager
 
 object LauncherSpeedSettings {
+    /** O limite pego de um radar vale por no maximo este tempo e esta distancia do ponto onde foi aplicado. */
+    private const val AUTO_MAX_MS = 10 * 60_000L
+    private const val AUTO_MAX_M = 3500f
+
     private fun prefs(c: Context) = c.getSharedPreferences("launcher_speed", Context.MODE_PRIVATE)
     private fun legacy(c: Context) = c.getSharedPreferences("launcher_extras", Context.MODE_PRIVATE)
+
+    private fun lastLocation(c: Context): Location? = try {
+        (c.getSystemService(Context.LOCATION_SERVICE) as LocationManager).getLastKnownLocation(LocationManager.GPS_PROVIDER)
+    } catch (_: Exception) {
+        null
+    }
 
     fun migrate(c: Context) {
         val runtime = c.getSharedPreferences("launcher_runtime", Context.MODE_PRIVATE)
@@ -33,12 +45,42 @@ object LauncherSpeedSettings {
         prefs(c).edit().putInt("manual_limit", value).apply()
     }
 
-    fun autoLimit(c: Context): Int = prefs(c).getInt("auto_limit", 0).coerceIn(0, 250)
+    /**
+     * Limite vindo do ultimo radar. Volta a 0 (sem limite) depois de 10 minutos ou de 3,5 km de distancia do ponto
+     * em que foi aplicado; antes ele ficava preso no valor do ultimo radar ate aparecer outro.
+     */
+    fun autoLimit(c: Context): Int {
+        val p = prefs(c)
+        val value = p.getInt("auto_limit", 0).coerceIn(0, 250)
+        if (value == 0) return 0
+        val now = System.currentTimeMillis()
+        val at = p.getLong("auto_at", 0L)
+        var expired = at == 0L || at > now + 60_000L || now - at > AUTO_MAX_MS
+        if (!expired) {
+            val lat = p.getString("auto_lat", null)?.toDoubleOrNull()
+            val lon = p.getString("auto_lon", null)?.toDoubleOrNull()
+            val loc = lastLocation(c)
+            if (lat != null && lon != null && loc != null) {
+                val r = FloatArray(1)
+                Location.distanceBetween(lat, lon, loc.latitude, loc.longitude, r)
+                if (r[0] > AUTO_MAX_M) expired = true
+            }
+        }
+        if (expired) {
+            p.edit().putInt("auto_limit", 0).apply()
+            return 0
+        }
+        return value
+    }
 
     fun applyRadar(c: Context, radarLimit: Int) {
         if (radarLimit !in 20..250) return
         if (mode(c) != "auto") return
-        prefs(c).edit().putInt("auto_limit", radarLimit).apply()
+        val loc = lastLocation(c)
+        val e = prefs(c).edit().putInt("auto_limit", radarLimit).putLong("auto_at", System.currentTimeMillis())
+        if (loc != null) e.putString("auto_lat", loc.latitude.toString()).putString("auto_lon", loc.longitude.toString())
+        else e.remove("auto_lat").remove("auto_lon")
+        e.apply()
     }
 
     fun limit(c: Context): Int = when (mode(c)) {
