@@ -1,12 +1,12 @@
-# FS Rádio (módulo `radio`)
+# FS Rádio (módulo `radio/`)
 
 App de rádio AM/FM para a central multimídia Android (Unisoc UIS8581A, Android 10 / API 29, firmware `hcn`).
 Ele não fala com o chip do sintonizador: controla o serviço `FMPlugService` do rádio de fábrica
 (`com.hcn.autoradio`, versão `V.1.0.2512171412`), que continua instalado e é quem toca o áudio.
 
-É um módulo Gradle separado dentro do projeto do FS Launcher: gera um APK próprio (`com.fabio.fsradio`), instalado e
-atualizado sem depender do launcher. A documentação do protocolo está em [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md) e o
-histórico das decisões em [`docs/CONTEXTO.md`](docs/CONTEXTO.md).
+É um app separado do launcher (`com.fabio.fsradio`, APK próprio), mas vive no mesmo repositório como segundo módulo
+Gradle. A documentação do protocolo está em [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md) e as decisões em
+[`docs/CONTEXTO.md`](docs/CONTEXTO.md).
 
 ## O que a versão 0.1 faz
 
@@ -19,5 +19,6 @@ histórico das decisões em [`docs/CONTEXTO.md`](docs/CONTEXTO.md).
 
 ## Build
 
-`./gradlew :radio:assembleRelease` (o workflow `.github/workflows/android-build.yml` gera os dois APKs, o do launcher e o do
-rádio, em passos separados, com os mesmos segredos de assinatura). O APK sai em `radio/build/outputs/apk/release/radio-release.apk`.
+`./gradlew :radio:assembleRelease` gera `radio/build/outputs/apk/release/radio-release.apk`. O workflow
+`.github/workflows/android-build.yml` constrói o launcher e o rádio em passos separados e publica um artefato para cada
+(`fs-launcher-release` e `fs-radio-release`), usando os mesmos segredos de assinatura.

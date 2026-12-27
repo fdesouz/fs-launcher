@@ -40,42 +40,47 @@ jobs:
           umask 077
           printf '%s' "$FS_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/fs-launcher.jks"
           test -s "$RUNNER_TEMP/fs-launcher.jks"
+      # Cada app tem o proprio passo: um erro de compilacao em um nao impede o APK do outro.
       - name: Build signed release APK (launcher)
+        id: launcher
+        continue-on-error: true
         env:
           FS_KEYSTORE_PATH: ${{ runner.temp }}/fs-launcher.jks
           FS_STORE_PASSWORD: ${{ secrets.FS_STORE_PASSWORD }}
           FS_KEY_ALIAS: ${{ secrets.FS_KEY_ALIAS }}
           FS_KEY_PASSWORD: ${{ secrets.FS_KEY_PASSWORD }}
         run: bash ./gradlew :app:assembleRelease --stacktrace --no-daemon
-      - name: Verify APK signature (launcher)
-        shell: bash
-        run: |
-          set -euo pipefail
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-      - name: Upload signed release APK (launcher)
-        uses: actions/upload-artifact@v4
-        with:
-          name: fs-launcher-release
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-          retention-days: 7
-      # O radio e construido em passos proprios: um erro em um app nao impede o APK do outro.
       - name: Build signed release APK (radio)
-        if: ${{ !cancelled() }}
+        id: radio
+        continue-on-error: true
         env:
           FS_KEYSTORE_PATH: ${{ runner.temp }}/fs-launcher.jks
           FS_STORE_PASSWORD: ${{ secrets.FS_STORE_PASSWORD }}
           FS_KEY_ALIAS: ${{ secrets.FS_KEY_ALIAS }}
           FS_KEY_PASSWORD: ${{ secrets.FS_KEY_PASSWORD }}
         run: bash ./gradlew :radio:assembleRelease --stacktrace --no-daemon
+      - name: Verify APK signature (launcher)
+        if: steps.launcher.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
       - name: Verify APK signature (radio)
-        if: ${{ !cancelled() }}
+        if: steps.radio.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs radio/build/outputs/apk/release/radio-release.apk
+      - name: Upload signed release APK (launcher)
+        if: steps.launcher.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fs-launcher-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload signed release APK (radio)
-        if: ${{ !cancelled() }}
+        if: steps.radio.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: fs-radio-release
@@ -86,3 +91,9 @@ jobs:
         if: always()
         shell: bash
         run: rm -f -- "$RUNNER_TEMP/fs-launcher.jks"
+      - name: Fail if any app failed
+        if: steps.launcher.outcome == 'failure' || steps.radio.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::error::launcher=${{ steps.launcher.outcome }} radio=${{ steps.radio.outcome }}"
+          exit 1
