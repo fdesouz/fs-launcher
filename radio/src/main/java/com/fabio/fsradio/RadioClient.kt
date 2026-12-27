@@ -17,6 +17,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  * Cliente do servico do radio de fabrica (com.hcn.autoradio, FMPlugService), interface IRadioServiceAPI.
  * Os codigos de chamada foram lidos do APK V.1.0.2512171412 e validados na central (ver radio/docs/PROTOCOLO.md).
  * A conexao e feita com o contexto do aplicativo, entao continua ativa quando a tela fecha e o radio segue tocando.
+ *
+ * Sem o radio de fabrica instalado (por exemplo no celular), entra em modo de demonstracao: estacoes e comandos
+ * simulados, so para ver e testar a interface.
  */
 object RadioClient {
     const val PKG = "com.hcn.autoradio"
@@ -46,16 +49,23 @@ object RadioClient {
     const val BAND_AM = 3
     val BAND_NAMES = arrayOf("FM1", "FM2", "FM3", "AM")
 
+    fun minKhz(band: Int) = if (band == BAND_AM) 520 else 76000
+    fun maxKhz(band: Int) = if (band == BAND_AM) 1710 else 108000
+    fun stepKhz(band: Int) = if (band == BAND_AM) 10 else 100
+
     data class State(
         val connected: Boolean,
         val band: Int,
         val freqKhz: Int,
         val stereo: Boolean,
         val ps: String,
-        val seeking: Boolean
+        val seeking: Boolean,
+        val demo: Boolean = false
     )
 
     @Volatile var state = State(false, 0, 0, false, "", false)
+        private set
+    @Volatile var isDemo = false
         private set
     @Volatile private var lastInfo = ""
 
@@ -101,7 +111,46 @@ object RadioClient {
         get() = prefs.getBoolean("auto_audio", true)
         set(v) { prefs.edit().putBoolean("auto_audio", v).apply() }
 
-    fun info(): String = if (lastInfo.isEmpty()) "nada a informar" else lastInfo
+    fun info(): String = if (isDemo) "modo demonstração (sem o rádio da central)" else if (lastInfo.isEmpty()) "nada a informar" else lastInfo
+
+    // ------------------------------------------------------------------ modo demonstracao (so na thread principal)
+
+    private var dBand = 0
+    private var dFreq = 98100
+    private var dSeeking = false
+    private val dFm = intArrayOf(87900, 91300, 94500, 98100, 101300, 104500, 107100)
+    private val dAm = intArrayOf(620, 810, 980, 1130, 1360)
+    private val dDefaults = intArrayOf(98100, 91300, 104500, 810)
+
+    private fun demoPublish() {
+        publish(State(true, dBand, dFreq, !dSeeking && dBand != BAND_AM, "", dSeeking, true))
+    }
+
+    private fun demoStep(up: Boolean) {
+        val s = stepKhz(dBand)
+        dFreq = (dFreq + (if (up) s else -s)).coerceIn(minKhz(dBand), maxKhz(dBand))
+        demoPublish()
+    }
+
+    private fun demoSeek(up: Boolean) {
+        if (dSeeking) return
+        dSeeking = true
+        demoPublish()
+        val list = if (dBand == BAND_AM) dAm else dFm
+        val goal = if (up) (list.firstOrNull { it > dFreq } ?: list.first()) else (list.lastOrNull { it < dFreq } ?: list.last())
+        main.postDelayed({ dFreq = goal; dSeeking = false; demoPublish() }, 1400)
+    }
+
+    private fun demoTune(kHz: Int) {
+        dFreq = kHz.coerceIn(minKhz(dBand), maxKhz(dBand))
+        demoPublish()
+    }
+
+    private fun demoBand(b: Int) {
+        dBand = b
+        dFreq = dDefaults[b]
+        demoPublish()
+    }
 
     // ------------------------------------------------------------------ conexao
 
@@ -137,6 +186,16 @@ object RadioClient {
         if (appCtx == null) {
             appCtx = ctx.applicationContext
             prefs = ctx.applicationContext.getSharedPreferences("fsradio", Context.MODE_PRIVATE)
+            isDemo = try {
+                ctx.applicationContext.packageManager.getPackageInfo(PKG, 0)
+                false
+            } catch (e: Throwable) {
+                true
+            }
+        }
+        if (isDemo) {
+            main.post { demoPublish() }
+            return
         }
         bind()
     }
@@ -157,6 +216,7 @@ object RadioClient {
 
     /** Solta o audio, desregistra e desconecta; o radio para. */
     fun shutdown() {
+        if (isDemo) return
         io.post {
             tx(T_REL_PLAY) { }
             tx(T_UNREGISTER_CB, { it.writeStrongBinder(callback) }) { }
@@ -193,6 +253,7 @@ object RadioClient {
     private fun readBand(): Int? = tx(T_GET_BAND) { it.readInt() }
 
     private fun poll() {
+        if (isDemo) return
         val band = readBand()
         val freq = tx(T_GET_FREQ) { it.readInt() }
         if (band == null || freq == null) {
@@ -221,6 +282,7 @@ object RadioClient {
     }
 
     private fun ensurePolling() {
+        if (isDemo) return
         if (!polling) { polling = true; io.post(pollTask) }
     }
 
@@ -244,25 +306,42 @@ object RadioClient {
     }
 
     /** Passo de 0,1 MHz (FM) ou do passo da banda (AM). No firmware, Manual Down sobe e Manual Up desce. */
-    fun step(up: Boolean) = command { tx(if (up) T_MANUAL_DOWN else T_MANUAL_UP) { } }
+    fun step(up: Boolean) {
+        if (isDemo) { main.post { demoStep(up) }; return }
+        command { tx(if (up) T_MANUAL_DOWN else T_MANUAL_UP) { } }
+    }
 
     /** Busca a proxima estacao. No firmware, Seek Up desce e Seek Down sobe (a opcao de inverter troca isso). */
-    fun seek(up: Boolean) = command {
+    fun seek(up: Boolean) {
         val goesUp = if (seekInverted) !up else up
-        tx(if (goesUp) T_SEEK_DOWN else T_SEEK_UP) { }
+        if (isDemo) { main.post { demoSeek(goesUp) }; return }
+        command { tx(if (goesUp) T_SEEK_DOWN else T_SEEK_UP) { } }
     }
 
-    fun tune(kHz: Int) = command { tx(T_GOTO_FREQ, { it.writeInt(kHz) }) { } }
-
-    fun setBand(target: Int) = command { ensureBand(target) }
-
-    fun tuneStation(band: Int, kHz: Int) = command {
-        if (ensureBand(band)) tx(T_GOTO_FREQ, { it.writeInt(kHz) }) { }
+    fun tune(kHz: Int) {
+        if (isDemo) { main.post { demoTune(kHz) }; return }
+        command { tx(T_GOTO_FREQ, { it.writeInt(kHz) }) { } }
     }
 
-    fun requestAudio() = command { tx(T_REQ_PLAY) { it.readInt() } }
+    fun setBand(target: Int) {
+        if (isDemo) { main.post { demoBand(target) }; return }
+        command { ensureBand(target) }
+    }
 
-    fun releaseAudio() = command { tx(T_REL_PLAY) { } }
+    fun tuneStation(band: Int, kHz: Int) {
+        if (isDemo) { main.post { demoBand(band); demoTune(kHz) }; return }
+        command { if (ensureBand(band)) tx(T_GOTO_FREQ, { it.writeInt(kHz) }) { } }
+    }
+
+    fun requestAudio() {
+        if (isDemo) return
+        command { tx(T_REQ_PLAY) { it.readInt() } }
+    }
+
+    fun releaseAudio() {
+        if (isDemo) return
+        command { tx(T_REL_PLAY) { } }
+    }
 
     private fun ensureBand(target: Int): Boolean {
         var cur = readBand() ?: return false
