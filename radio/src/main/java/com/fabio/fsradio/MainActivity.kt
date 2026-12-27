@@ -2,6 +2,7 @@ package com.fabio.fsradio
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -380,6 +381,7 @@ class MainActivity : Activity() {
 
     private fun showMenu() {
         val items = arrayOf(
+            "Estações perto de você",
             "Ligar áudio do rádio",
             "Desligar áudio do rádio",
             "Direção da busca: " + (if (RadioClient.seekInverted) "invertida" else "normal") + " (tocar para trocar)",
@@ -390,12 +392,13 @@ class MainActivity : Activity() {
         dialog().setTitle("FS Rádio")
             .setItems(items) { _, i ->
                 when (i) {
-                    0 -> RadioClient.requestAudio()
-                    1 -> RadioClient.releaseAudio()
-                    2 -> RadioClient.seekInverted = !RadioClient.seekInverted
-                    3 -> RadioClient.autoAudio = !RadioClient.autoAudio
-                    4 -> { RadioClient.shutdown(); finish() }
-                    5 -> Toast.makeText(this, RadioClient.info(), Toast.LENGTH_LONG).show()
+                    0 -> startActivity(Intent(this, NearbyActivity::class.java))
+                    1 -> RadioClient.requestAudio()
+                    2 -> RadioClient.releaseAudio()
+                    3 -> RadioClient.seekInverted = !RadioClient.seekInverted
+                    4 -> RadioClient.autoAudio = !RadioClient.autoAudio
+                    5 -> { RadioClient.shutdown(); finish() }
+                    6 -> Toast.makeText(this, RadioClient.info(), Toast.LENGTH_LONG).show()
                 }
             }.setNegativeButton("Fechar", null).show()
     }
