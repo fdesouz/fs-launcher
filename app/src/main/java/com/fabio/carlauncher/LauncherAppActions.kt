@@ -17,7 +17,7 @@ import java.io.OutputStream
 import java.util.Locale
 import java.util.zip.ZipFile
 
-// Acoes ao segurar um app na gaveta: abrir, colocar em card/atalho, renomear, informacoes, exportar e desinstalar.
+// Acoes ao segurar um app na gaveta: abrir, colocar em card/atalho, renomear, trocar icone, informacoes, exportar e desinstalar.
 
 internal fun MainActivity.appAlias(pkg: String): String? =
     prefs.getString("app_name_$pkg", null)?.takeIf { it.isNotBlank() }
@@ -45,6 +45,7 @@ internal fun MainActivity.showAppOptions(app: AppEntry) {
         options.add("Restaurar nome original ($original)")
         actions.add { prefs.edit().remove("app_name_" + app.pkg).apply(); refreshDrawer() }
     }
+    options.add("Trocar ícone"); actions.add { showIconOptions(app.pkg, app.label) }
     options.add("Informações do app"); actions.add { openAppInfo(app.pkg) }
     options.add("Exportar textos do app (.txt)"); actions.add { exportAppText(app) }
     options.add("Exportar APK"); actions.add { exportApk(app) }
