@@ -120,13 +120,20 @@ internal fun MainActivity.tileTitle(t: Tile, pkg: String?): String =
     prefs.getString("tile_name_"+t.key,null)?.takeIf { it.isNotBlank() } ?: automaticTileTitle(t,pkg)
 
 internal fun MainActivity.showTileOptions(t: Tile) {
-    newDialog().setTitle(tileTitle(t,assignedPackage(t)))
-        .setItems(arrayOf("Trocar aplicativo", "Renomear", "Restaurar nome automático", "Trocar ícone")) { _, index ->
+    val pkg = assignedPackage(t)
+    val items = arrayListOf("Trocar aplicativo", "Renomear", "Restaurar nome automático", "Trocar ícone")
+    // Diagnóstico só aparece quando o card aponta para o rádio da central.
+    if (pkg == LauncherRadioProbeActivity.PKG) items.add("Diagnóstico do rádio")
+    newDialog().setTitle(tileTitle(t,pkg))
+        .setItems(items.toTypedArray()) { _, index ->
             when(index) {
                 0 -> pickApp(t,false)
                 1 -> renameTile(t)
                 2 -> { prefs.edit().remove("tile_name_"+t.key).apply();refreshTiles() }
                 3 -> showIconOptions(tileIconKey(t), tileTitle(t,assignedPackage(t)))
+                4 -> try { startActivity(Intent(this, LauncherRadioProbeActivity::class.java)) } catch (e: Exception) {
+                    Toast.makeText(this, "Não foi possível abrir o diagnóstico: " + e.message, Toast.LENGTH_LONG).show()
+                }
             }
         }.show()
 }
