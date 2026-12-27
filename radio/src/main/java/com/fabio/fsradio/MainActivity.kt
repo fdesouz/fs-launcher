@@ -208,6 +208,20 @@ class MainActivity : Activity() {
         }
         val rHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         rHeader.addView(label("Estações", 20f, cText, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val scanBtn = label("Varrer", 16f, cAccent, true).apply {
+            gravity = Gravity.CENTER
+            background = surface(cCard, 22, cStroke)
+            setPadding(dp(14), 0, dp(14), 0)
+            isClickable = true
+            setOnClickListener {
+                ScanUi.start(this@MainActivity) {
+                    presets = Presets.load(this@MainActivity)
+                    listKey = ""
+                    render()
+                }
+            }
+        }
+        rHeader.addView(scanBtn, LinearLayout.LayoutParams(-2, dp(44)).apply { rightMargin = dp(8) })
         val save = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
