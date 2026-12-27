@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
@@ -43,7 +44,9 @@ class MainActivity : Activity() {
     private lateinit var tvStatus: TextView
     private lateinit var tvFreq: TextView
     private lateinit var tvName: TextView
+    private lateinit var tvRt: TextView
     private lateinit var badgeStereo: TextView
+    private lateinit var badgePty: TextView
     private lateinit var badgeSeek: TextView
     private lateinit var scale: TunerScaleView
     private lateinit var controls: LinearLayout
@@ -52,6 +55,8 @@ class MainActivity : Activity() {
     private var presets = mutableListOf<Presets.Item>()
     private var last: RadioClient.State = RadioClient.state
     private var listKey = ""
+    private var lastFreqSeen = -1
+    private var lastChangeAt = 0L
 
     private val listener: (RadioClient.State) -> Unit = { s -> last = s; render() }
 
@@ -176,10 +181,19 @@ class MainActivity : Activity() {
         }
         left.addView(tvName, LinearLayout.LayoutParams(-1, -2))
 
+        tvRt = label("", 17f, cMuted).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        left.addView(tvRt, LinearLayout.LayoutParams(-1, -2))
+
         val badges = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         badgeStereo = badge("ESTÉREO").apply { setTextColor(cAccent); background = shape(Color.argb(46, 168, 199, 250), 12) }
+        badgePty = badge("").apply { setTextColor(cGreen); background = shape(Color.argb(46, 129, 201, 149), 12) }
         badgeSeek = badge("BUSCANDO…").apply { setTextColor(cAmber); background = shape(Color.argb(46, 253, 214, 99), 12) }
         badges.addView(badgeStereo, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(4), 0, dp(4), 0) })
+        badges.addView(badgePty, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(4), 0, dp(4), 0) })
         badges.addView(badgeSeek, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(4), 0, dp(4), 0) })
         left.addView(badges, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
 
@@ -247,9 +261,11 @@ class MainActivity : Activity() {
         presets = Presets.load(this)
         listKey = ""
         RadioClient.addListener(listener)
+        Rds.start { runOnUiThread { render() } }
     }
 
     override fun onStop() {
+        Rds.stop()
         RadioClient.removeListener(listener)
         super.onStop()
     }
@@ -260,6 +276,7 @@ class MainActivity : Activity() {
 
     private fun render() {
         val s = last
+        val rds = Rds.info
         val dot = when {
             s.demo -> cAmber
             s.connected -> cGreen
@@ -275,9 +292,17 @@ class MainActivity : Activity() {
 
         if (!scale.isDragging) setFreqText(s.band, if (s.connected || s.freqKhz > 0) s.freqKhz else 0)
         tvFreq.alpha = if (s.connected) 1f else 0.45f
-        tvName.text = if (s.connected) (currentPreset()?.name?.takeIf { it.isNotBlank() } ?: s.ps) else ""
+        val rdsPs = rds?.ps?.takeIf { it.isNotBlank() } ?: s.ps
+        tvName.text = if (s.connected) (currentPreset()?.name?.takeIf { it.isNotBlank() } ?: rdsPs) else ""
+        tvRt.text = if (s.connected) (rds?.rt ?: "") else ""
         badgeStereo.visibility = if (s.stereo) View.VISIBLE else View.INVISIBLE
-        badgeSeek.visibility = if (s.seeking) View.VISIBLE else View.INVISIBLE
+        val pty = rds?.pty ?: ""
+        if (s.connected && pty.isNotBlank()) { badgePty.text = pty; badgePty.visibility = View.VISIBLE } else badgePty.visibility = View.INVISIBLE
+
+        // O aviso de busca do radio fica ligado depois de achar a estacao: so vale enquanto a frequencia ainda muda.
+        val now = SystemClock.elapsedRealtime()
+        if (s.freqKhz != lastFreqSeen) { lastFreqSeen = s.freqKhz; lastChangeAt = now }
+        badgeSeek.visibility = if (s.seeking && now - lastChangeAt < 2500) View.VISIBLE else View.INVISIBLE
 
         for ((i, seg) in segs.withIndex()) {
             val sel = s.connected && i == s.band
@@ -362,7 +387,8 @@ class MainActivity : Activity() {
         val band = last.band
         val kHz = last.freqKhz
         val existing = presets.firstOrNull { it.band == band && it.kHz == kHz }
-        val box = input("nome (opcional)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, existing?.name ?: last.ps)
+        val suggestion = existing?.name ?: (Rds.info?.ps?.takeIf { it.isNotBlank() } ?: last.ps)
+        val box = input("nome (opcional)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, suggestion)
         dialog().setTitle("Salvar " + fmtFull(band, kHz) + " (" + bandName(band) + ")")
             .setView(box)
             .setPositiveButton("Salvar") { _, _ ->
@@ -401,7 +427,8 @@ class MainActivity : Activity() {
             "Direção da busca: " + (if (RadioClient.seekInverted) "invertida" else "normal") + " (tocar para trocar)",
             "Ligar o áudio ao abrir: " + (if (RadioClient.autoAudio) "sim" else "não") + " (tocar para trocar)",
             "Desligar o rádio e sair",
-            "Informação técnica: " + RadioClient.info()
+            "Informação técnica: " + RadioClient.info(),
+            "Diagnóstico do RDS"
         )
         dialog().setTitle("FS Rádio")
             .setItems(items) { _, i ->
@@ -413,6 +440,7 @@ class MainActivity : Activity() {
                     4 -> RadioClient.autoAudio = !RadioClient.autoAudio
                     5 -> { RadioClient.shutdown(); finish() }
                     6 -> Toast.makeText(this, RadioClient.info(), Toast.LENGTH_LONG).show()
+                    7 -> dialog().setTitle("Diagnóstico do RDS").setMessage(Rds.diag()).setPositiveButton("Fechar", null).show()
                 }
             }.setNegativeButton("Fechar", null).show()
     }

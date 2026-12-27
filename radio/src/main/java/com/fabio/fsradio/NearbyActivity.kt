@@ -2,7 +2,6 @@ package com.fabio.fsradio
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -44,9 +43,6 @@ class NearbyActivity : Activity() {
     private var lastDrawn: Location? = null
     private var lm: LocationManager? = null
     private var importing = false
-    private var scanning = false
-    private var scanDialog: AlertDialog? = null
-    private val noop: (RadioClient.State) -> Unit = { }
     private val locListener = object : LocationListener {
         override fun onLocationChanged(l: Location) {
             val first = loc == null
@@ -98,7 +94,7 @@ class NearbyActivity : Activity() {
             gravity = Gravity.CENTER
             background = surface(cAccent, 14)
             isClickable = true
-            setOnClickListener { askScan() }
+            setOnClickListener { ScanUi.start(this@NearbyActivity) { rebuild() } }
         }
         header.addView(scan, LinearLayout.LayoutParams(dp(100), dp(44)).apply { setMargins(0, 0, dp(10), 0) })
         val imp = label("Importar", 16f, cAccent, true).apply {
@@ -136,90 +132,6 @@ class NearbyActivity : Activity() {
         tabFm.setTextColor(if (!am) cOnAccent else cText)
         tabAm.background = surface(if (am) cAccent else cCard, 14, if (am) 0 else cStroke)
         tabAm.setTextColor(if (am) cOnAccent else cText)
-    }
-
-    // ------------------------------------------------------------ varredura
-
-    private fun dialog() = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-
-    private fun askScan() {
-        if (scanning) return
-        val s = RadioClient.state
-        if (!s.connected) { Toast.makeText(this, "Sem conexão com o rádio.", Toast.LENGTH_SHORT).show(); return }
-        val fmBand = if (s.band in 0..2) s.band else 0
-        dialog().setTitle("Varrer estações")
-            .setMessage("O rádio vai percorrer a banda e as estações achadas serão somadas à sua lista de salvas. O áudio muda durante a varredura.")
-            .setItems(arrayOf("Só FM", "Só AM", "FM e AM")) { _, i ->
-                when (i) {
-                    0 -> runScan(listOf(fmBand))
-                    1 -> runScan(listOf(RadioClient.BAND_AM))
-                    else -> runScan(listOf(fmBand, RadioClient.BAND_AM))
-                }
-            }.setNegativeButton("Fechar", null).show()
-    }
-
-    private fun runScan(bands: List<Int>) {
-        if (scanning) return
-        scanning = true
-        Scanner.cancel = false
-        RadioClient.start(this)
-        RadioClient.addListener(noop)
-        val d = dialog().setTitle("Varrendo…").setMessage("Iniciando…").setCancelable(false)
-            .setNegativeButton("Cancelar") { _, _ -> Scanner.cancel = true }.create()
-        scanDialog = d
-        d.show()
-        Thread {
-            val all = ArrayList<Scanner.Found>()
-            var error: String? = null
-            try {
-                for (b in bands) {
-                    if (Scanner.cancel) break
-                    all.addAll(Scanner.scan(b) { msg -> runOnUiThread { scanDialog?.setMessage(msg) } })
-                }
-            } catch (e: Exception) {
-                error = e.message ?: e.javaClass.simpleName
-            }
-            val added = addToPresets(all)
-            val cancelled = Scanner.cancel
-            runOnUiThread {
-                RadioClient.removeListener(noop)
-                scanDialog?.dismiss()
-                scanDialog = null
-                scanning = false
-                val msg = (if (error != null) "Erro na varredura: " + error + ". " else if (cancelled) "Varredura cancelada. " else "Varredura concluída. ") +
-                    all.size + " estações achadas, " + added + " novas na lista."
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                tvInfo.text = msg
-            }
-        }.start()
-    }
-
-    private fun nameFor(f: Scanner.Found): String {
-        if (f.ps.isNotBlank()) return f.ps
-        val l = loc ?: return ""
-        val isAm = f.band == RadioClient.BAND_AM
-        var best: Stations.Station? = null
-        var bestD = 200.0
-        for (s in Stations.all(this)) {
-            if (s.am != isAm || Math.abs(s.kHz - f.kHz) > 50) continue
-            val d = Stations.distanceKm(l.latitude, l.longitude, s.lat, s.lon)
-            if (d < bestD) { bestD = d; best = s }
-        }
-        return best?.entity ?: ""
-    }
-
-    private fun addToPresets(found: List<Scanner.Found>): Int {
-        if (found.isEmpty()) return 0
-        val items = Presets.load(this)
-        var n = 0
-        for (f in found) {
-            if (items.any { it.band == f.band && it.kHz == f.kHz }) continue
-            items.add(Presets.Item(f.band, f.kHz, nameFor(f)))
-            n++
-        }
-        items.sortWith(compareBy({ it.band }, { it.kHz }))
-        Presets.save(this, items)
-        return n
     }
 
     // ------------------------------------------------------------ importar

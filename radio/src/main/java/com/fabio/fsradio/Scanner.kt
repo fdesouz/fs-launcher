@@ -36,7 +36,13 @@ object Scanner {
             iter++
             val before = RadioClient.state.freqKhz
             RadioClient.seek(true)
-            waitFor(2500) { it.seeking || it.freqKhz != before }
+            // O aviso "buscando" do radio nao e confiavel: so conta a frequencia mudar e depois ficar parada.
+            val moved = waitFor(9000) { it.freqKhz != before }
+            if (cancel) break
+            if (!moved) {
+                stuck++
+                if (stuck >= 2) break else continue
+            }
 
             var lastF = RadioClient.state.freqKhz
             var stableSince = SystemClock.elapsedRealtime()
@@ -45,22 +51,20 @@ object Scanner {
                 pause(200)
                 val s = RadioClient.state
                 val now = SystemClock.elapsedRealtime()
-                if (s.seeking || s.freqKhz != lastF) { lastF = s.freqKhz; stableSince = now }
-                else if (now - stableSince >= 1300) break
+                if (s.freqKhz != lastF) { lastF = s.freqKhz; stableSince = now }
+                else if (now - stableSince >= 1500) break
             }
             if (cancel) break
 
             val s = RadioClient.state
             val f = s.freqKhz
-            if (f == before) {
-                stuck++
-                if (stuck >= 2) break else continue
-            }
             stuck = 0
             if (found.containsKey(f)) break
-            found[f] = s.ps
+            val rds = Rds.info
+            val ps = if (s.ps.isNotBlank()) s.ps else (rds?.ps ?: "")
+            found[f] = ps
             val txt = if (target == RadioClient.BAND_AM) f.toString() + " kHz" else String.format(java.util.Locale("pt", "BR"), "%.1f MHz", f / 1000.0)
-            onProgress(name + ": " + found.size + " estações achadas · agora em " + txt)
+            onProgress(name + ": " + found.size + " estações achadas · última em " + txt)
         }
         return found.map { Found(target, it.key, it.value) }
     }

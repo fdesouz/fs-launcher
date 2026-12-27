@@ -8,7 +8,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.widget.Toast
 
-/** Interface da varredura, reutilizavel por qualquer tela (usada na tela principal). */
+/** Interface da varredura, reutilizavel por qualquer tela. */
 object ScanUi {
     @Volatile private var running = false
     private val noop: (RadioClient.State) -> Unit = { }
@@ -20,8 +20,8 @@ object ScanUi {
         val s = RadioClient.state
         if (!s.connected) { Toast.makeText(a, "Sem conexão com o rádio.", Toast.LENGTH_SHORT).show(); return }
         val fmBand = if (s.band in 0..2) s.band else 0
-        dialog(a).setTitle("Varrer estações")
-            .setMessage("O rádio vai percorrer a banda e as estações achadas serão somadas à sua lista de salvas. O áudio muda durante a varredura.")
+        // Sem setMessage: com mensagem, o Android esconde a lista de opcoes.
+        dialog(a).setTitle("Varrer e somar à lista de salvas")
             .setItems(arrayOf("Só FM", "Só AM", "FM e AM")) { _, i ->
                 when (i) {
                     0 -> run(a, listOf(fmBand), onFinished)
