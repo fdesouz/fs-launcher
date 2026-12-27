@@ -379,7 +379,8 @@ class MainActivity : Activity() {
             }
             val img = ImageView(this@MainActivity)
             try {
-                img.setImageDrawable(packageManager.getApplicationIcon(app.pkg))
+                // Ícone escolhido, do launcher ou original do app (ver LauncherIcons).
+                drawerIcon(app.pkg)?.let { img.setImageDrawable(it) }
             } catch (e: Exception) {
             }
             cell.addView(img, LinearLayout.LayoutParams(dp(68), dp(68)))
