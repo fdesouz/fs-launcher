@@ -20,7 +20,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
-// Tela de conexao do OBD2: busca continua, pareamento por endereco e reconexao imediata.
+// Tela de conexao do OBD2: busca continua, pareamento por endereco, tipo de conexao (classico/BLE) e reconexao imediata.
 class LauncherObdConnect(private val host: Activity) {
 
     companion object {
@@ -37,6 +37,7 @@ class LauncherObdConnect(private val host: Activity) {
     private var logView: TextView? = null
     private var listBox: LinearLayout? = null
     private var scanBtn: Button? = null
+    private var transportBtn: Button? = null
     private var receiver: BroadcastReceiver? = null
     private var open = false
     private var scanning = false
@@ -50,6 +51,44 @@ class LauncherObdConnect(private val host: Activity) {
     }
 
     private fun nameOf(d: BluetoothDevice): String = try { d.name ?: "" } catch (_: SecurityException) { "" }
+
+    private fun transportLabel(): String = when (obd.getTransportMode()) {
+        "classic" -> "Tipo: Clássico (SPP)"
+        "ble" -> "Tipo: BLE"
+        else -> "Tipo: Automático (clássico + BLE)"
+    }
+
+    private fun cycleTransport() {
+        val next = when (obd.getTransportMode()) {
+            "auto" -> "classic"
+            "classic" -> "ble"
+            else -> "auto"
+        }
+        obd.setTransportMode(next)
+        transportBtn?.text = transportLabel()
+        toast("Vale na próxima tentativa de conexão.")
+    }
+
+    private fun bondInfo(): String {
+        val address = obd.getSelectedDeviceAddress() ?: return "Nenhum adaptador selecionado."
+        return try {
+            val dev = bt?.getRemoteDevice(address)
+            val state = when (dev?.bondState) {
+                BluetoothDevice.BOND_BONDED -> "pareado"
+                BluetoothDevice.BOND_BONDING -> "pareando..."
+                else -> "NÃO pareado"
+            }
+            val type = when (dev?.type) {
+                BluetoothDevice.DEVICE_TYPE_CLASSIC -> "clássico"
+                BluetoothDevice.DEVICE_TYPE_LE -> "BLE"
+                BluetoothDevice.DEVICE_TYPE_DUAL -> "dual"
+                else -> "tipo desconhecido"
+            }
+            "Adaptador $address: $state, $type"
+        } catch (_: Exception) {
+            "Adaptador $address"
+        }
+    }
 
     private fun startScan() {
         val adapter = bt ?: return toast("Bluetooth indisponível nesta central.")
@@ -97,6 +136,7 @@ class LauncherObdConnect(private val host: Activity) {
             toast("Selecione ou digite o endereço do adaptador primeiro.")
             return
         }
+        stopScan()
         val wasActive = obd.state != LauncherObdManager.ConnectionState.DISCONNECTED
         if (wasActive) {
             obd.stop()
@@ -188,9 +228,10 @@ class LauncherObdConnect(private val host: Activity) {
             else -> "Desconectado"
         }
         val tips = if (st == LauncherObdManager.ConnectionState.CONNECTED) "" else
-            "\n\nDicas: ligue a ignição; desconecte o adaptador do celular; se pedir PIN use 1234 ou 0000; se não conectar, use Esquecer pareamento e refaça."
-        val log = obd.debugSnapshot().lines().takeLast(6).joinToString("\n")
-        logView?.text = log + tips
+            "\n\nDicas: ligue a ignição; desligue o Bluetooth do celular; se pedir PIN use 1234 ou 0000; se não conectar, use Esquecer pareamento e refaça."
+        val phase = obd.phase
+        val log = obd.debugSnapshot().lines().takeLast(5).joinToString("\n")
+        logView?.text = bondInfo() + (if (phase.isNotEmpty()) "\n" + phase else "") + "\n" + log + tips
         ui.postDelayed({ refresh() }, 1000L)
     }
 
@@ -221,6 +262,8 @@ class LauncherObdConnect(private val host: Activity) {
         logView = log
         val scan = button("Buscar") { if (scanning) stopScan() else startScan() }
         scanBtn = scan
+        val transport = button(transportLabel()) { cycleTransport() }
+        transportBtn = transport
 
         val root = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
@@ -231,6 +274,7 @@ class LauncherObdConnect(private val host: Activity) {
             addView(log, LinearLayout.LayoutParams(-1, -2))
             addView(row(scan, button("Endereço manual") { manualAddress() }, button("Conectar agora") { connectNow() }), LinearLayout.LayoutParams(-1, -2))
             addView(row(button("Desconectar") { disconnect() }, button("Esquecer pareamento") { forget() }, button("Fechar") { dialog?.dismiss() }), LinearLayout.LayoutParams(-1, -2))
+            addView(row(transport), LinearLayout.LayoutParams(-1, -2))
         }
 
         val dlg = AlertDialog.Builder(host).setTitle("Conexão OBD2").setView(root).create()

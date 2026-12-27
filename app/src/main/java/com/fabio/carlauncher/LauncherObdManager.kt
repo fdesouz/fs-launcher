@@ -2,6 +2,12 @@ package com.fabio.carlauncher
 
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.os.Build
@@ -16,6 +22,214 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+/** Canal de dados com o adaptador, seja Bluetooth classico (SPP) ou BLE (GATT). */
+private class ObdLink(
+    val input: InputStream,
+    val output: OutputStream,
+    val close: () -> Unit,
+    val isUp: () -> Boolean
+)
+
+/** Adaptador ELM327 BLE: expoe as caracteristicas de notificacao e escrita como InputStream/OutputStream. */
+@Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+private class ObdBleLink(
+    private val context: Context,
+    private val device: BluetoothDevice,
+    private val log: (String) -> Unit
+) {
+    private val rx = LinkedBlockingQueue<Byte>()
+    private val ready = CountDownLatch(1)
+    private val cccdUuid: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+
+    @Volatile var closed = false
+        private set
+    @Volatile private var failure: String? = null
+    @Volatile private var writeDone: CountDownLatch? = null
+    @Volatile private var writeChar: BluetoothGattCharacteristic? = null
+    private var gatt: BluetoothGatt? = null
+
+    private fun fail(msg: String) {
+        if (failure == null) failure = msg
+        closed = true
+        ready.countDown()
+        writeDone?.countDown()
+    }
+
+    private fun canNotify(c: BluetoothGattCharacteristic): Boolean =
+        (c.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0
+
+    private fun canWrite(c: BluetoothGattCharacteristic): Boolean =
+        (c.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0
+
+    private fun choose(services: List<BluetoothGattService>): Pair<BluetoothGattCharacteristic, BluetoothGattCharacteristic>? {
+        val preferred = listOf("0000fff0", "0000ffe0", "000018f0")
+        val usable = services.filter {
+            val id = it.uuid.toString()
+            !id.startsWith("00001800") && !id.startsWith("00001801")
+        }
+        val ordered = usable.sortedBy { s ->
+            val k = preferred.indexOfFirst { s.uuid.toString().startsWith(it) }
+            if (k < 0) 99 else k
+        }
+        for (s in ordered) {
+            val chars = s.characteristics
+            val notify = chars.firstOrNull { canNotify(it) } ?: continue
+            val write = chars.firstOrNull { it !== notify && canWrite(it) }
+                ?: (if (canWrite(notify)) notify else null)
+                ?: continue
+            return Pair(notify, write)
+        }
+        return null
+    }
+
+    private val callback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                try {
+                    if (!g.discoverServices()) fail("nao iniciou a leitura de servicos")
+                } catch (e: SecurityException) {
+                    fail("sem permissao Bluetooth")
+                }
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                fail("desconectado (status $status)")
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                fail("servicos status $status")
+                return
+            }
+            val pick = choose(g.services ?: emptyList())
+            if (pick == null) {
+                fail("sem canal serial (nao e BLE ELM327)")
+                return
+            }
+            val notify = pick.first
+            val write = pick.second
+            writeChar = write
+            log("BLE canais: " + notify.uuid.toString().substring(4, 8) + " / " + write.uuid.toString().substring(4, 8))
+            try {
+                g.setCharacteristicNotification(notify, true)
+                val cccd = notify.getDescriptor(cccdUuid)
+                if (cccd == null) {
+                    ready.countDown()
+                    return
+                }
+                val useNotify = (notify.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                cccd.setValue(
+                    if (useNotify) BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                )
+                if (!g.writeDescriptor(cccd)) fail("nao ativou as notificacoes")
+            } catch (e: SecurityException) {
+                fail("sem permissao Bluetooth")
+            }
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS) ready.countDown() else fail("notificacoes recusadas ($status)")
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            writeDone?.countDown()
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            c.value?.forEach { rx.offer(it) }
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+            value.forEach { rx.offer(it) }
+        }
+    }
+
+    fun open(timeoutMs: Long) {
+        try {
+            gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+        } catch (e: SecurityException) {
+            throw IOException("BLE: sem permissao Bluetooth")
+        }
+        if (gatt == null) throw IOException("BLE: nao foi possivel abrir o GATT")
+        val done = ready.await(timeoutMs, TimeUnit.MILLISECONDS)
+        if (!done || failure != null || closed) {
+            val reason = failure ?: if (!done) "tempo esgotado" else "cancelado"
+            close()
+            throw IOException("BLE: $reason")
+        }
+    }
+
+    fun close() {
+        closed = true
+        ready.countDown()
+        writeDone?.countDown()
+        try { gatt?.disconnect() } catch (_: Exception) {}
+        try { gatt?.close() } catch (_: Exception) {}
+        gatt = null
+    }
+
+    val input: InputStream = object : InputStream() {
+        override fun available(): Int = rx.size
+
+        override fun read(): Int {
+            while (!closed) {
+                val v = rx.poll(200, TimeUnit.MILLISECONDS)
+                if (v != null) return v.toInt() and 0xFF
+            }
+            return -1
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            val first = read()
+            if (first < 0) return -1
+            b[off] = first.toByte()
+            var n = 1
+            while (n < len) {
+                val v = rx.poll() ?: break
+                b[off + n] = v
+                n++
+            }
+            return n
+        }
+    }
+
+    val output: OutputStream = object : OutputStream() {
+        override fun write(b: Int) {
+            write(byteArrayOf(b.toByte()), 0, 1)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            var i = off
+            val end = off + len
+            while (i < end) {
+                if (closed) throw IOException("BLE fechado")
+                val ch = writeChar ?: throw IOException("BLE: sem canal de escrita")
+                val n = minOf(20, end - i)
+                val latch = CountDownLatch(1)
+                writeDone = latch
+                ch.setWriteType(
+                    if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0)
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                )
+                ch.setValue(b.copyOfRange(i, i + n))
+                val ok = try {
+                    gatt?.writeCharacteristic(ch) ?: false
+                } catch (e: SecurityException) {
+                    throw IOException("BLE: sem permissao Bluetooth")
+                }
+                if (!ok) throw IOException("BLE: escrita recusada")
+                latch.await(1500, TimeUnit.MILLISECONDS)
+                i += n
+            }
+        }
+    }
+}
 
 class LauncherObdManager(private val context: Context) {
 
@@ -57,6 +271,11 @@ class LauncherObdManager(private val context: Context) {
     var lastError: String? = null
         private set
 
+    /** Texto curto do que a conexao esta fazendo agora (mostrado na tela de conexao). */
+    @Volatile
+    var phase: String = ""
+        private set
+
     @Volatile
     var cvtRaw: String = ""
         private set
@@ -94,7 +313,13 @@ class LauncherObdManager(private val context: Context) {
     private var workerThread: Thread? = null
     @Volatile
     private var isRunning = false
-    private var socket: BluetoothSocket? = null
+
+    /** Sobe a cada start/stop; so a conexao da geracao atual pode mexer no estado. */
+    @Volatile
+    private var generation = 0
+
+    @Volatile
+    private var closer: (() -> Unit)? = null
 
     private val firstById = HashMap<Int, List<Int>>()
 
@@ -121,6 +346,13 @@ class LauncherObdManager(private val context: Context) {
         prefs.edit().putString("obd_device_address", address).apply()
     }
 
+    /** "auto" (classico e BLE alternados), "classic" ou "ble". */
+    fun getTransportMode(): String = prefs.getString("obd_transport", "auto") ?: "auto"
+
+    fun setTransportMode(mode: String) {
+        prefs.edit().putString("obd_transport", mode).apply()
+    }
+
     fun getBondedDevices(): List<BluetoothDevice> {
         val adapter = BluetoothAdapter.getDefaultAdapter() ?: return emptyList()
         return try {
@@ -134,7 +366,7 @@ class LauncherObdManager(private val context: Context) {
 
     private fun debug(line: String) {
         synchronized(debugLines) {
-            debugLines.addLast(line.take(90))
+            debugLines.addLast(line.take(110))
             while (debugLines.size > 14) debugLines.removeFirst()
         }
     }
@@ -187,8 +419,11 @@ class LauncherObdManager(private val context: Context) {
     fun start() {
         if (isRunning) return
         val address = getSelectedDeviceAddress() ?: return
+        generation++
+        val gen = generation
         isRunning = true
-        workerThread = Thread({ runLoop(address) }, "Launcher-OBD2-Worker").apply {
+        phase = "Iniciando..."
+        workerThread = Thread({ runLoop(address, gen) }, "Launcher-OBD2-Worker").apply {
             isDaemon = true
             start()
         }
@@ -197,13 +432,21 @@ class LauncherObdManager(private val context: Context) {
     @Synchronized
     fun stop() {
         isRunning = false
+        generation++
         try {
-            socket?.close()
+            closer?.invoke()
         } catch (_: Exception) {}
-        socket = null
+        closer = null
         workerThread?.interrupt()
         workerThread = null
+        phase = ""
         updateState(ConnectionState.DISCONNECTED)
+    }
+
+    private fun alive(gen: Int): Boolean = isRunning && gen == generation
+
+    private fun setState(gen: Int, newState: ConnectionState) {
+        if (gen == generation) updateState(newState)
     }
 
     private fun updateState(newState: ConnectionState) {
@@ -211,7 +454,70 @@ class LauncherObdManager(private val context: Context) {
         mainHandler.post { onStateChanged?.invoke(newState) }
     }
 
-    private fun connectSocket(device: BluetoothDevice, adapter: BluetoothAdapter): BluetoothSocket {
+    private fun pause(gen: Int, ms: Long) {
+        var left = ms
+        while (left > 0 && alive(gen)) {
+            SystemClock.sleep(minOf(200L, left))
+            left -= 200L
+        }
+    }
+
+    private fun bondName(s: Int): String = when (s) {
+        BluetoothDevice.BOND_BONDED -> "pareado"
+        BluetoothDevice.BOND_BONDING -> "pareando"
+        else -> "nao pareado"
+    }
+
+    private fun deviceType(device: BluetoothDevice): Int = try {
+        device.type
+    } catch (_: SecurityException) {
+        BluetoothDevice.DEVICE_TYPE_UNKNOWN
+    }
+
+    /** Escolhe classico ou BLE. No automatico, adaptador de tipo desconhecido alterna: classico, classico, BLE. */
+    private fun pickTransport(device: BluetoothDevice, fails: Int): String {
+        when (getTransportMode()) {
+            "classic" -> return "classic"
+            "ble" -> return "ble"
+        }
+        return when (deviceType(device)) {
+            BluetoothDevice.DEVICE_TYPE_LE -> "ble"
+            BluetoothDevice.DEVICE_TYPE_CLASSIC -> "classic"
+            else -> if (fails % 3 == 2) "ble" else "classic"
+        }
+    }
+
+    /** Pede o pareamento sozinho (uma vez por conexao) e espera ate 25 s pela resposta da central. */
+    private fun ensureBond(device: BluetoothDevice, gen: Int) {
+        val first = try { device.bondState } catch (_: SecurityException) { return }
+        debug("pareamento: " + bondName(first) + " tipo=" + deviceType(device))
+        if (first == BluetoothDevice.BOND_BONDED) return
+        if (first == BluetoothDevice.BOND_NONE) {
+            if (deviceType(device) == BluetoothDevice.DEVICE_TYPE_LE) return
+            phase = "Pedindo pareamento: aceite o PIN (1234 ou 0000)"
+            try {
+                if (!device.createBond()) debug("createBond recusado")
+            } catch (e: Exception) {
+                debug("createBond: " + e.javaClass.simpleName)
+                return
+            }
+        }
+        val started = SystemClock.elapsedRealtime()
+        var sawBonding = false
+        while (alive(gen) && SystemClock.elapsedRealtime() - started < 25000L) {
+            val s = try { device.bondState } catch (_: SecurityException) { return }
+            if (s == BluetoothDevice.BOND_BONDED) {
+                debug("pareado")
+                return
+            }
+            if (s == BluetoothDevice.BOND_BONDING) sawBonding = true
+            if (s == BluetoothDevice.BOND_NONE && (sawBonding || SystemClock.elapsedRealtime() - started > 4000L)) break
+            SystemClock.sleep(500)
+        }
+        debug("pareamento nao concluido; tentando assim mesmo")
+    }
+
+    private fun connectClassic(device: BluetoothDevice, adapter: BluetoothAdapter, gen: Int): ObdLink {
         try {
             adapter.cancelDiscovery()
         } catch (_: SecurityException) {
@@ -227,32 +533,59 @@ class LauncherObdManager(private val context: Context) {
         val failures = StringBuilder()
         var lastException: Exception? = null
         for ((name, factory) in attempts) {
-            if (!isRunning) break
+            if (!alive(gen)) break
             var s: BluetoothSocket? = null
             try {
-                s = factory()
-                socket = s
-                s.connect()
-                debug("socket $name: ok")
-                return s
+                val sock = factory()
+                s = sock
+                closer = { try { sock.close() } catch (_: Exception) {} }
+                sock.connect()
+                debug("classico $name: ok")
+                return ObdLink(
+                    sock.inputStream,
+                    sock.outputStream,
+                    { try { sock.close() } catch (_: Exception) {} },
+                    { sock.isConnected }
+                )
             } catch (e: Exception) {
                 lastException = e
-                debug("socket $name: ${e.javaClass.simpleName}")
+                val msg = (e.message ?: "").replace('\n', ' ').take(48)
+                debug("classico $name: ${e.javaClass.simpleName} $msg")
                 failures.append(name).append(": ").append(e.javaClass.simpleName)
                     .append(" - ").append(e.message).append('\n')
                 try { s?.close() } catch (_: Exception) {}
-                socket = null
                 SystemClock.sleep(300)
             }
         }
         throw IOException("Todas as tentativas de conexao falharam:\n$failures", lastException)
     }
 
-    private fun scanPids(out: OutputStream, inStream: InputStream) {
+    private fun connectBle(device: BluetoothDevice, gen: Int): ObdLink {
+        try {
+            BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()
+        } catch (_: SecurityException) {
+        }
+        val ble = ObdBleLink(context, device) { debug(it) }
+        closer = { ble.close() }
+        try {
+            ble.open(12000L)
+        } catch (e: IOException) {
+            debug(e.message ?: "BLE falhou")
+            throw e
+        }
+        if (!alive(gen)) {
+            ble.close()
+            throw IOException("cancelado")
+        }
+        debug("BLE: ok")
+        return ObdLink(ble.input, ble.output, { ble.close() }, { !ble.closed })
+    }
+
+    private fun scanPids(out: OutputStream, inStream: InputStream, gen: Int) {
         val sb = StringBuilder()
         val supported = sortedSetOf<Int>()
         for (base in listOf(0x00, 0x20, 0x40, 0x60)) {
-            if (!isRunning) return
+            if (!alive(gen)) return
             val cmd = String.format(Locale.US, "01%02X", base)
             val tag = String.format(Locale.US, "41%02X", base)
             val clean = cleanResponse(sendAndReceive(out, inStream, cmd, 3000L))
@@ -292,7 +625,7 @@ class LauncherObdManager(private val context: Context) {
             0x5E to "consumo de combustivel"
         )
         for ((pid, name) in names) {
-            if (!isRunning) return
+            if (!alive(gen)) return
             val cmd = String.format(Locale.US, "01%02X", pid)
             if (!supported.contains(pid)) {
                 sb.append(cmd).append(" (").append(name).append("): nao anunciado\n")
@@ -304,25 +637,44 @@ class LauncherObdManager(private val context: Context) {
         pidScan = sb.toString()
     }
 
-    private fun runLoop(deviceAddress: String) {
+    private fun runLoop(deviceAddress: String, gen: Int) {
         val adapter = BluetoothAdapter.getDefaultAdapter()
         if (adapter == null) {
             lastError = "Bluetooth indisponivel"
-            updateState(ConnectionState.ERROR)
+            setState(gen, ConnectionState.ERROR)
             return
         }
 
-        while (isRunning) {
-            updateState(ConnectionState.CONNECTING)
+        val retryDelays = listOf(4000L, 8000L, 15000L)
+        var cycle = 0
+        var fails = 0
+        var bondAsked = false
+
+        while (alive(gen)) {
+            cycle++
+            setState(gen, ConnectionState.CONNECTING)
+            var link: ObdLink? = null
 
             try {
                 val device = adapter.getRemoteDevice(deviceAddress)
-                val sock = connectSocket(device, adapter)
+                val mode = pickTransport(device, fails)
+                phase = "Tentativa $cycle: " + (if (mode == "ble") "Bluetooth BLE" else "Bluetooth classico")
+                if (mode != "ble" && !bondAsked) {
+                    bondAsked = true
+                    ensureBond(device, gen)
+                    if (!alive(gen)) break
+                    phase = "Tentativa $cycle: Bluetooth classico"
+                }
+                val opened = if (mode == "ble") connectBle(device, gen) else connectClassic(device, adapter, gen)
+                link = opened
+                if (!alive(gen)) break
 
-                val inStream = sock.inputStream
-                val outStream = sock.outputStream
+                val inStream = opened.input
+                val outStream = opened.output
                 lastError = null
-                updateState(ConnectionState.CONNECTED)
+                fails = 0
+                phase = "Conectado (" + (if (mode == "ble") "BLE" else "classico") + "), iniciando o adaptador"
+                setState(gen, ConnectionState.CONNECTED)
 
                 sendAndReceive(outStream, inStream, "ATZ", 3500L)
                 SystemClock.sleep(300)
@@ -331,9 +683,10 @@ class LauncherObdManager(private val context: Context) {
                 }
                 sendAndReceive(outStream, inStream, "0100", 9000L)
                 sendAndReceive(outStream, inStream, "ATDPN")
+                phase = "Conectado (" + (if (mode == "ble") "BLE" else "classico") + ")"
                 if (pidScan.isEmpty()) {
                     try {
-                        scanPids(outStream, inStream)
+                        scanPids(outStream, inStream, gen)
                     } catch (e: IOException) {
                         throw e
                     } catch (e: Exception) {
@@ -345,7 +698,7 @@ class LauncherObdManager(private val context: Context) {
                 var lastTcmPollAt = 0L
                 var emptyCycles = 0
 
-                while (isRunning && sock.isConnected) {
+                while (alive(gen) && opened.isUp()) {
                     var spd = latestData.speedKmh
                     var rpmVal = latestData.rpm
                     var tempVal = latestData.coolantTempC
@@ -456,23 +809,26 @@ class LauncherObdManager(private val context: Context) {
                     SystemClock.sleep(60)
                 }
             } catch (e: Exception) {
-                if (!isRunning) break
+                if (!alive(gen)) break
+                fails++
                 Log.e("LauncherObd", "Falha na conexao/leitura OBD2", e)
                 lastError = "${e.javaClass.simpleName}: ${e.message}"
-                LauncherErrorLog.record(context, "OBD2 ($deviceAddress)", e)
-                updateState(ConnectionState.ERROR)
+                if (fails <= 3) LauncherErrorLog.record(context, "OBD2 ($deviceAddress)", e)
+                setState(gen, ConnectionState.ERROR)
             } finally {
                 try {
-                    socket?.close()
+                    link?.close?.invoke()
                 } catch (_: Exception) {}
-                socket = null
+                if (gen == generation) closer = null
             }
 
-            if (isRunning) {
-                SystemClock.sleep(4000)
+            if (alive(gen)) {
+                val wait = retryDelays[(fails - 1).coerceIn(0, retryDelays.size - 1)]
+                phase = "Nova tentativa em ${wait / 1000} s (falhas seguidas: $fails)"
+                pause(gen, wait)
             }
         }
-        updateState(ConnectionState.DISCONNECTED)
+        setState(gen, ConnectionState.DISCONNECTED)
     }
 
     private fun compact(raw: String): String =

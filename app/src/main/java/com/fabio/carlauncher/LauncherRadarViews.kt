@@ -43,12 +43,13 @@ class LauncherRadarIcon(private val category: String, private val limit: Int) : 
         c.drawCircle(50f,50f,42f,p)
         p.strokeWidth=4f; p.strokeCap=Paint.Cap.ROUND; p.color=Color.parseColor("#111827")
         when(category) {
-            "fixed", "combined", "mobile" -> {
+            "fixed", "combined", "mobile", "section" -> {
                 p.style=Paint.Style.STROKE
                 c.drawRoundRect(25f,35f,75f,67f,5f,5f,p)
                 c.drawCircle(50f,51f,10f,p)
                 if(category=="fixed") { line(c,50f,69f,50f,82f) }
                 if(category=="mobile") { line(c,35f,70f,28f,80f); line(c,65f,70f,72f,80f) }
+                if(category=="section") { line(c,30f,76f,70f,76f); line(c,62f,70f,70f,76f); line(c,62f,82f,70f,76f) }
                 if(category=="combined") {
                     p.style=Paint.Style.FILL
                     for(i in 0..2) {

@@ -81,6 +81,11 @@ internal fun MainActivity.refreshTiles() {
             setMargins(dp(4), dp(4), dp(4), dp(2))
         })
     }
+    // Depois de desinstalar um app, a gaveta aberta volta atualizada.
+    try {
+        if (drawerView.visibility == View.VISIBLE) refreshDrawer()
+    } catch (_: UninitializedPropertyAccessException) {
+    }
 }
 
 internal fun MainActivity.assignedPackage(t: Tile): String? {
@@ -115,12 +120,20 @@ internal fun MainActivity.tileTitle(t: Tile, pkg: String?): String =
     prefs.getString("tile_name_"+t.key,null)?.takeIf { it.isNotBlank() } ?: automaticTileTitle(t,pkg)
 
 internal fun MainActivity.showTileOptions(t: Tile) {
-    newDialog().setTitle(tileTitle(t,assignedPackage(t)))
-        .setItems(arrayOf("Trocar aplicativo", "Renomear", "Restaurar nome automático")) { _, index ->
+    val pkg = assignedPackage(t)
+    val items = arrayListOf("Trocar aplicativo", "Renomear", "Restaurar nome automático", "Trocar ícone")
+    // Diagnóstico só aparece quando o card aponta para o rádio da central.
+    if (pkg == LauncherRadioProbeActivity.PKG) items.add("Diagnóstico do rádio")
+    newDialog().setTitle(tileTitle(t,pkg))
+        .setItems(items.toTypedArray()) { _, index ->
             when(index) {
                 0 -> pickApp(t,false)
                 1 -> renameTile(t)
                 2 -> { prefs.edit().remove("tile_name_"+t.key).apply();refreshTiles() }
+                3 -> showIconOptions(tileIconKey(t), tileTitle(t,assignedPackage(t)))
+                4 -> try { startActivity(Intent(this, LauncherRadioProbeActivity::class.java)) } catch (e: Exception) {
+                    Toast.makeText(this, "Não foi possível abrir o diagnóstico: " + e.message, Toast.LENGTH_LONG).show()
+                }
             }
         }.show()
 }
@@ -150,6 +163,10 @@ internal fun MainActivity.renameTile(t: Tile) {
 }
 
 internal fun MainActivity.tileIcon(t: Tile, pkg: String?): Drawable {
+    // Icone escolhido pelo usuario para este app/card (imagem, do launcher ou original) vence tudo.
+    LauncherIcons.override(this, pkg ?: ("tile:" + t.key), colAccent) { p ->
+        if (p.startsWith("@") || p.startsWith("tile:")) null else iconFor(p)
+    }?.let { return it }
     if (pkg == CAR) return CarSymbol(colAccent)
     if (prefs.getBoolean("ui_app_icons", false)) iconFor(pkg)?.let { return it }
     // App trocado pelo usuário: usa o ícone real do app em vez do desenho do card original.
@@ -235,6 +252,12 @@ internal fun MainActivity.buildDrawer() {
         setTextColor(colText)
         setPadding(dp(20), 0, 0, 0)
     })
+    bar.addView(TextView(this).apply {
+        text = "Segure um app para ver as opções"
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextColor(colMuted)
+        setPadding(dp(20), 0, 0, 0)
+    })
     drawerView.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
     drawerGrid = GridView(this).apply {
@@ -247,6 +270,11 @@ internal fun MainActivity.buildDrawer() {
         setOnItemClickListener { _, _, position, _ ->
             val a = adapter as? AppAdapter
             a?.let { launchPackage(it.apps[position].pkg) }
+        }
+        setOnItemLongClickListener { _, _, position, _ ->
+            val a = adapter as? AppAdapter
+            a?.let { showAppOptions(it.apps[position]) }
+            true
         }
     }
     drawerView.addView(drawerGrid, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -289,6 +317,7 @@ internal fun MainActivity.loadApps(showAll: Boolean): List<AppEntry> {
     return list
         .filter { it.pkg != packageName }
         .distinctBy { it.pkg }
+        .map { AppEntry(appAlias(it.pkg) ?: it.label, it.pkg) }
         .sortedBy { it.label.lowercase() }
 }
 

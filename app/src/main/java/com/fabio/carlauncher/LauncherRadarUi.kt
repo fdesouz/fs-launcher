@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.net.Uri
 import android.os.*
+import android.provider.Settings
 import android.text.InputType
 import android.view.*
 import android.widget.*
@@ -20,28 +21,48 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
     private var active=false
     private var shown=0L
     private var banner:View?=null
+    private var metersView:TextView?=null
+    private var pinShown=0L
+    private var dismissedPin=0L
     private var demo=false
     private var importing=false
     private var bannerAt=0L
+    private val pardalUrl="https://raw.githubusercontent.com/Murkiriel/pardal/main/brasil/radares.csv"
     private fun dp(v:Int)=(v*host.resources.displayMetrics.density+0.5f).toInt()
     private fun dialog()=LauncherDialogs.builder(host,night())
     private fun toast(text:String)=Toast.makeText(host,text,Toast.LENGTH_LONG).show()
     private val ticker=object:Runnable {
         override fun run() {
             if(!active) return
-            val e=LauncherRadarService.event
-            if(e!=null && e.serial!=shown && SystemClock.elapsedRealtime()-LauncherRadarService.eventAt<10000L) {
-                shown=e.serial; showEvent(e)
+            val now=SystemClock.elapsedRealtime()
+            val pin=LauncherRadarService.pinned
+            if(pin!=null) {
+                // Aviso triplo: fica na tela, com a distância atualizada, até passar do ponto.
+                if(pin.serial!=dismissedPin) {
+                    if(banner==null || pinShown!=pin.serial) { showEvent(pin); pinShown=pin.serial; shown=pin.serial }
+                    else metersView?.text=detail(pin)
+                }
+            } else {
+                dismissedPin=0L
+                if(pinShown!=0L) { pinShown=0L; hide() }
+                val e=LauncherRadarService.event
+                if(e!=null && e.serial!=shown && now-LauncherRadarService.eventAt<10000L) {
+                    shown=e.serial; showEvent(e)
+                }
             }
-            if(banner!=null && SystemClock.elapsedRealtime()-bannerAt>10000L) hide()
+            if(banner!=null && pinShown==0L && now-bannerAt>10000L) hide()
             LauncherGpsMonitor.autoStart(host,false)
             h.postDelayed(this,500L)
         }
     }
-    fun resume() { active=true; h.removeCallbacks(ticker); h.post(ticker) }
-    fun pause() { active=false; h.removeCallbacks(ticker); hide(); if(demo) LauncherRadarAudio.stop(); demo=false }
+    fun resume() { active=true; LauncherRadarOverlay.launcherVisible=true; LauncherRadarOverlay.remove(); h.removeCallbacks(ticker); h.post(ticker) }
+    fun pause() { active=false; LauncherRadarOverlay.launcherVisible=false; h.removeCallbacks(ticker); hide(); if(demo) LauncherRadarAudio.stop(); demo=false }
     fun destroy() { pause() }
-    private fun hide() { banner?.let{root.removeView(it)}; banner=null }
+    private fun hide() { banner?.let{root.removeView(it)}; banner=null; metersView=null }
+    private fun detail(e:LauncherRadarEvent):String {
+        val limit=e.point.speed
+        return "${e.meters} m"+(if(limit>0) " · limite $limit km/h" else " · limite não informado")
+    }
     private fun showEvent(e:LauncherRadarEvent) {
         hide(); val category=if(e.demo) previewCategory else LauncherRadarStore.category(host,e.point.type)
         val limit=e.point.speed
@@ -54,11 +75,12 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
                 orientation=LinearLayout.VERTICAL; setPadding(dp(12),0,0,0)
                 addView(TextView(host).apply { text=LauncherRadarStore.categoryName(category); textSize=21f; setTextColor(Color.WHITE); maxLines=2 })
                 addView(TextView(host).apply {
-                    text="${e.meters} m"+(if(limit>0) " · limite $limit km/h" else " · limite não informado")
+                    text=detail(e)
                     textSize=17f; setTextColor(Color.parseColor("#CBD5E1"))
+                    metersView=this
                 })
             },LinearLayout.LayoutParams(0,-2,1f))
-            isClickable=true; setOnClickListener{hide()}
+            isClickable=true; setOnClickListener{ hide(); dismissedPin=pinShown }
         }
         root.addView(row,FrameLayout.LayoutParams(minOf(dp(560),(host.resources.displayMetrics.widthPixels-dp(48)).coerceAtLeast(dp(300))),-2,Gravity.TOP or Gravity.START).apply{topMargin=dp(146);leftMargin=dp(30)})
         banner=row; bannerAt=SystemClock.elapsedRealtime()
@@ -85,8 +107,22 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
             addView(toggle)
         }
     }
+    private fun overlayLabel():String {
+        val on=prefs.getBoolean("overlay",false)
+        val state=if(!on) "desligado" else if(Settings.canDrawOverlays(host)) "ligado" else "ligado, falta a permissão"
+        return "Cartão sobre outros apps: $state"
+    }
+    private fun overlayToggle() {
+        val on=!prefs.getBoolean("overlay",false)
+        prefs.edit().putBoolean("overlay",on).apply()
+        if(on && !Settings.canDrawOverlays(host)) {
+            toast("Permita \"Sobrepor a outros apps\" para o FS-Launcher.")
+            try { host.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+host.packageName))) }
+            catch(_:Exception) { toast("Esta central não tem a tela dessa permissão. Ela precisa ser concedida por comando (adb).") }
+        } else toast(if(on) "Cartão sobre outros apps ligado." else "Cartão sobre outros apps desligado.")
+    }
     fun showMenu() {
-        val options=arrayOf("Prévia dos ícones e bipes", "Importar TXT iGO", "Conferir categorias TYPE", "Confirmar categorias conferidas", "Distâncias dos avisos", "Intensidade do bipe", "Informações da base", "Remover base", "Perfil MapaRadar Primo", "Categorias com aviso")
+        val options=arrayOf("Prévia dos ícones e bipes", "Importar arquivo (TXT iGO ou CSV Pardal)", "Conferir categorias TYPE", "Confirmar categorias conferidas", "Distâncias dos avisos", "Intensidade do bipe", "Informações da base", "Remover base", "Perfil MapaRadar Primo", "Categorias com aviso", overlayLabel(), "Baixar radares do Brasil (Pardal)")
         dialog().setTitle("Base de radares — experimental").setItems(options){_,i->
             when(i) {
                 0->previewMenu()
@@ -99,9 +135,14 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
                 }
                 4->distanceDialog()
                 5->number("Intensidade relativa: 10 a 100",prefs.getInt("volume",60),10,100){prefs.edit().putInt("volume",it).apply()}
-                6->dialog().setTitle("Base e monitor").setMessage("Pontos: ${prefs.getInt("point_count",0)}\nImportada: ${if(prefs.getLong("imported_at",0)>0) Date(prefs.getLong("imported_at",0)).toString() else "não importada"}\nMonitor GPS: ${LauncherGpsMonitor.status(host)}\nGPS recente: ${LauncherRadarService.lastFixAt>0 && SystemClock.elapsedRealtime()-LauncherRadarService.lastFixAt<5000L}\nNão detecta fiscalização móvel em operação.").setPositiveButton("OK",null).show()
+                6-> {
+                    val source=if(prefs.getString("profile","")=="pardal") "\nFonte: Pardal (github.com/murkiriel/pardal): dados abertos oficiais e OpenStreetMap, licença ODbL. Não é fonte oficial; a sinalização da via prevalece." else ""
+                    dialog().setTitle("Base e monitor").setMessage("Pontos: ${prefs.getInt("point_count",0)}\nImportada: ${if(prefs.getLong("imported_at",0)>0) Date(prefs.getLong("imported_at",0)).toString() else "não importada"}\nMonitor GPS: ${LauncherGpsMonitor.status(host)}\nGPS recente: ${LauncherRadarService.lastFixAt>0 && SystemClock.elapsedRealtime()-LauncherRadarService.lastFixAt<5000L}\nNão detecta fiscalização móvel em operação.$source").setPositiveButton("OK",null).show()
+                }
                 8->primoProfile()
                 9->categorySwitches()
+                10->overlayToggle()
+                11->downloadPardal()
                 7->dialog().setTitle("Remover base?").setPositiveButton("Remover"){_,_->host.stopService(Intent(host,LauncherRadarService::class.java)); LauncherRadarStore.file(host).delete(); prefs.edit().clear().apply(); hide()}.setNegativeButton("Cancelar",null).show()
             }
         }.show()
@@ -136,6 +177,7 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
         try {
             val counts = LauncherRadarStore.load(host).groupingBy { it.type }.eachCount().toSortedMap()
             if(counts.isEmpty()) { toast("Importe a base primeiro."); return }
+            if(LauncherRadarStore.isPardal(counts.keys)) { toast("A base do Pardal já tem categorias fixas; não precisa de perfil."); return }
             val summary = counts.entries.joinToString("\n") { (code, count) ->
                 "TYPE $code: ${LauncherRadarStore.categoryName(LauncherRadarStore.primoTypes[code] ?: "generic")} · $count pontos"
             }
@@ -160,7 +202,7 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
             previewCategory=keys[i]
             dialog().setTitle("Escolher estágio de demonstração").setItems(arrayOf("1.000 m: um bipe", "150 m: três bipes")){_,stage->
                 demo=true
-                showEvent(LauncherRadarEvent(System.currentTimeMillis(),LauncherRadarPoint(-1,0.0,0.0,0,if(keys[i] in setOf("fixed","combined","mobile"))60 else 0,0,0),if(stage==0)1000 else 150,stage==1,true))
+                showEvent(LauncherRadarEvent(System.currentTimeMillis(),LauncherRadarPoint(-1,0.0,0.0,0,if(keys[i] in setOf("fixed","combined","mobile","section"))60 else 0,0,0),if(stage==0)1000 else 150,stage==1,true))
                 LauncherRadarAudio.play(host,stage==1,true)
             }.show()
         }.show()
@@ -187,6 +229,7 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
         try {
             val types=LauncherRadarStore.load(host).groupingBy{it.type}.eachCount().toSortedMap()
             if(types.isEmpty()){toast("Importe uma base primeiro.");return}
+            if(LauncherRadarStore.isPardal(types.keys)){toast("A base do Pardal já tem categorias fixas.");return}
             val codes=types.keys.toList()
             dialog().setTitle("Não presumir o significado de TYPE").setItems(codes.map{"TYPE $it · ${types[it]} pontos · ${LauncherRadarStore.categoryName(LauncherRadarStore.category(host,it))}"}.toTypedArray()){_,i->
                 val code=codes[i]
@@ -198,6 +241,11 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
         if(LauncherRadarService.running){toast("Pare o monitor antes de importar.");return}
         try{host.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},760)}catch(_:Exception){toast("Seletor indisponível")}
     }
+    private fun readLimited(input:java.io.InputStream):ByteArray {
+        val buffer=ByteArray(8192);val out=java.io.ByteArrayOutputStream()
+        while(true){val n=input.read(buffer);if(n<0)break;require(out.size()+n<=12*1024*1024){"Limite de 12 MB"};out.write(buffer,0,n)}
+        return out.toByteArray()
+    }
     fun onResult(request:Int,result:Int,data:Intent?):Boolean {
         if(request!=760)return false
         if(result!=Activity.RESULT_OK)return true
@@ -206,21 +254,56 @@ class LauncherRadarUi(private val host: Activity, private val root: FrameLayout,
         importing=true
         Thread {
             try {
-                val bytes=host.contentResolver.openInputStream(uri)?.use{input->
-                    val buffer=ByteArray(8192);val out=java.io.ByteArrayOutputStream()
-                    while(true){val n=input.read(buffer);if(n<0)break;require(out.size()+n<=12*1024*1024){"Limite de 12 MB"};out.write(buffer,0,n)};out.toByteArray()
-                }?:error("Arquivo indisponível")
+                val bytes=host.contentResolver.openInputStream(uri)?.use{input->readLimited(input)}?:error("Arquivo indisponível")
                 val parsed=LauncherRadarStore.parse(String(bytes,Charsets.UTF_8))
-                host.runOnUiThread {
-                    importing=false
-                    if(!host.isFinishing && !host.isDestroyed) dialog().setTitle("Confirmar importação?")
-                        .setMessage("${parsed.points.size} pontos válidos\n${parsed.ignored} linhas inválidas ou duplicadas ignoradas\nTYPE encontrados: ${parsed.types}\nVocê precisará conferir as categorias antes de ativar. Não inclui radar móvel em tempo real.")
-                        .setPositiveButton("Importar"){_,_->try{LauncherRadarStore.save(host,parsed);toast("Base salva. Escolha o perfil ou classifique os códigos TYPE.");offerProfile()}catch(e:Exception){toast("Falha: ${e.message}")}}
-                        .setNegativeButton("Cancelar",null).show()
-                }
+                host.runOnUiThread { confirmImport(parsed) }
             }catch(e:Exception){host.runOnUiThread{importing=false;if(!host.isFinishing)toast("Não importado: ${e.message}")}}
         }.start()
         return true
+    }
+    private fun downloadPardal() {
+        if(LauncherRadarService.running){toast("Pare o monitor antes de baixar.");return}
+        if(importing){toast("Importação em andamento");return}
+        importing=true
+        toast("Baixando radares do Brasil (Pardal)...")
+        Thread {
+            var conn:java.net.HttpURLConnection?=null
+            try {
+                conn=java.net.URL(pardalUrl).openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout=15000; conn.readTimeout=30000; conn.instanceFollowRedirects=true
+                conn.setRequestProperty("User-Agent","FS-Launcher")
+                require(conn.responseCode==200){"servidor respondeu ${conn.responseCode}"}
+                val bytes=conn.inputStream.use{readLimited(it)}
+                val parsed=LauncherRadarStore.parse(String(bytes,Charsets.UTF_8))
+                require(LauncherRadarStore.isPardal(parsed.types.keys)){"o arquivo baixado não é do Pardal"}
+                host.runOnUiThread { confirmImport(parsed) }
+            }catch(e:Exception){host.runOnUiThread{importing=false;if(!host.isFinishing)toast("Não baixado: ${e.message}")}}
+            finally{try{conn?.disconnect()}catch(_:Exception){}}
+        }.start()
+    }
+    private fun confirmImport(parsed:LauncherRadarStore.Parsed) {
+        importing=false
+        if(host.isFinishing || host.isDestroyed) return
+        val pardal=LauncherRadarStore.isPardal(parsed.types.keys)
+        val message=if(pardal) {
+            val t=parsed.types
+            "${parsed.points.size} radares do Pardal\nFixos: ${t[101]?:0} · Trecho: ${t[102]?:0} · Semáforo: ${t[103]?:0}\n${parsed.ignored} linhas inativas, inválidas ou duplicadas ignoradas\nRadares com sentido cadastrado só avisam quando você segue nesse sentido. Radar de trecho avisa no início do trecho. Não inclui radar móvel em tempo real."
+        } else "${parsed.points.size} pontos válidos\n${parsed.ignored} linhas inválidas ou duplicadas ignoradas\nTYPE encontrados: ${parsed.types}\nVocê precisará conferir as categorias antes de ativar. Não inclui radar móvel em tempo real."
+        dialog().setTitle("Confirmar importação?").setMessage(message)
+            .setPositiveButton("Importar"){_,_->
+                try {
+                    LauncherRadarStore.save(host,parsed)
+                    if(pardal) { prefs.edit().putString("profile","pardal").apply(); offerPardalActivation() }
+                    else { toast("Base salva. Escolha o perfil ou classifique os códigos TYPE."); offerProfile() }
+                } catch(e:Exception){toast("Falha: ${e.message}")}
+            }
+            .setNegativeButton("Cancelar",null).show()
+    }
+    private fun offerPardalActivation() {
+        dialog().setTitle("Base Pardal salva")
+            .setMessage("As categorias do Pardal são fixas (radar fixo, de trecho e semáforo), então não precisam de conferência manual. Ativar o Monitor GPS agora?")
+            .setPositiveButton("Ativar"){_,_->prefs.edit().putString("profile","pardal").putBoolean("mapping_confirmed",true).apply();LauncherGpsMonitor.autoStart(host,true)}
+            .setNegativeButton("Depois",null).show()
     }
     private fun offerProfile() {
         dialog().setTitle("Formato da exportação")

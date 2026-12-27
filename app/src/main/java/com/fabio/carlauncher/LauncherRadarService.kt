@@ -11,6 +11,7 @@ import android.media.SoundPool
 import android.media.AudioAttributes
 import android.os.*
 import android.provider.Settings
+import kotlin.math.roundToInt
 
 object LauncherRadarAudio {
     private val h = Handler(Looper.getMainLooper())
@@ -135,15 +136,23 @@ class LauncherRadarService : Service(), LocationListener {
         private const val ALERT_CHANNEL = "launcher_radar_alert"
         private const val MONITOR_NOTIFICATION_ID = 910
         private const val ALERT_NOTIFICATION_ID = 912
+        // Aviso triplo fica fixo até passar do ponto (ou até este limite de segurança).
+        private const val PIN_TIMEOUT_MS = 300_000L
+        private const val PIN_PASSED_MARGIN_M = 50f
         @Volatile var running = false
         @Volatile var event: LauncherRadarEvent? = null
         @Volatile var eventAt = 0L
         @Volatile var lastFixAt = 0L
+        /** Aviso do ponto mais próximo enquanto está fixo; null quando não há nenhum. A distância é atualizada a cada posição do GPS. */
+        @Volatile var pinned: LauncherRadarEvent? = null
     }
     private val h = Handler(Looper.getMainLooper())
     private var engine: LauncherRadarEngine? = null
     private var alive = false
     private var promoted = false
+    private var pinPoint: LauncherRadarPoint? = null
+    private var pinClosest = Float.MAX_VALUE
+    private var pinSince = 0L
     override fun onBind(intent: Intent?) = null
     override fun onCreate() { super.onCreate(); alive = true }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -176,7 +185,7 @@ class LauncherRadarService : Service(), LocationListener {
             LauncherForeground.promote(this, MONITOR_NOTIFICATION_ID, n)
             promoted = true
             if(!p.getBoolean("enabled",false) || !p.getBoolean("mapping_confirmed",false)) { stopSelf();return START_NOT_STICKY }
-            running = true; lastFixAt = 0L; event = null
+            running = true; lastFixAt = 0L; event = null; pinned = null; pinPoint = null
             Thread {
                 try {
                     val points = LauncherRadarStore.load(this)
@@ -212,18 +221,59 @@ class LauncherRadarService : Service(), LocationListener {
                 LauncherSpeedAlert.check(this, location.speed * 3.6f, LauncherSpeedSettings.limit(this))
             }
         } catch(e: Exception) { LauncherErrorLog.record(this, "Bipe de excesso no monitor", e) }
+        try { updatePin(location) } catch(e: Exception) { LauncherErrorLog.record(this, "Aviso fixo do radar", e); clearPin() }
         val result = engine?.feed(location) ?: return
         event = result; eventAt = SystemClock.elapsedRealtime()
         if (result.point.speed > 0) LauncherSpeedSettings.applyRadar(this, result.point.speed)
         LauncherRadarAudio.play(this, result.triple)
-        val p = result.point
-        val limit = if(p.speed > 0) " · ${p.speed} km/h cadastrados" else ""
-        val text = "${LauncherRadarStore.categoryName(LauncherRadarStore.category(this,p.type))} · ${result.meters} m$limit"
-        showRadarAlert(text)
+        val text = alertText(result.point, result.meters)
+        if (result.triple) {
+            // Aviso triplo: fica fixo até passar do ponto.
+            pinPoint = result.point
+            pinClosest = result.meters.toFloat()
+            pinSince = SystemClock.elapsedRealtime()
+            pinned = result
+            showRadarAlert(text, true)
+            LauncherRadarOverlay.sync(this, pinned)
+        } else if (pinPoint == null) {
+            showRadarAlert(text, false)
+        }
         updateMonitorNotification(text)
     }
 
-    private fun showRadarAlert(text: String) {
+    private fun alertText(p: LauncherRadarPoint, meters: Int): String {
+        val limit = if(p.speed > 0) " · ${p.speed} km/h cadastrados" else ""
+        return "${LauncherRadarStore.categoryName(LauncherRadarStore.category(this,p.type))} · $meters m$limit"
+    }
+
+    /** Acompanha a distância até o ponto do aviso triplo e libera o aviso fixo quando o carro passa dele. */
+    private fun updatePin(location: Location) {
+        val point = pinPoint ?: return
+        if (SystemClock.elapsedRealtime() - pinSince > PIN_TIMEOUT_MS) { clearPin(); return }
+        val age = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
+        if (age !in 0L..5_000_000_000L || !location.hasAccuracy() || location.accuracy > 50f) return
+        val target = Location("radar").apply { latitude = point.lat; longitude = point.lon }
+        val distance = location.distanceTo(target)
+        if (distance < pinClosest) pinClosest = distance
+        if (distance > pinClosest + PIN_PASSED_MARGIN_M) { clearPin(); return }
+        val current = pinned ?: return
+        val meters = distance.roundToInt()
+        pinned = current.copy(meters = meters)
+        showRadarAlert(alertText(point, meters), true, true)
+        LauncherRadarOverlay.sync(this, pinned)
+    }
+
+    private fun clearPin() {
+        pinPoint = null
+        pinned = null
+        pinClosest = Float.MAX_VALUE
+        LauncherRadarOverlay.remove()
+        try {
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(ALERT_NOTIFICATION_ID)
+        } catch (_: Exception) { }
+    }
+
+    private fun showRadarAlert(text: String, pin: Boolean, quiet: Boolean = false) {
         try {
             val open = PendingIntent.getActivity(
                 this,
@@ -244,12 +294,14 @@ class LauncherRadarService : Service(), LocationListener {
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open)
                 .setCategory(Notification.CATEGORY_ALARM)
-                .setAutoCancel(true)
+                .setOngoing(pin)
+                .setAutoCancel(!pin)
+                .setOnlyAlertOnce(quiet)
                 .build()
             val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(ALERT_NOTIFICATION_ID, notification)
             h.removeCallbacks(dismissAlert)
-            h.postDelayed(dismissAlert, 15_000L)
+            if (!pin) h.postDelayed(dismissAlert, 15_000L)
         } catch (e: Exception) {
             LauncherErrorLog.record(this, "Notificação de radar", e)
         }
@@ -300,7 +352,8 @@ class LauncherRadarService : Service(), LocationListener {
     override fun onProviderDisabled(provider: String) { lastFixAt = 0L }
     @Suppress("DEPRECATION") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) { }
     override fun onDestroy() {
-        alive=false; running=false; lastFixAt=0L
+        alive=false; running=false; lastFixAt=0L; pinned=null; pinPoint=null
+        LauncherRadarOverlay.remove()
         h.removeCallbacks(dismissAlert)
         try {
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
