@@ -121,11 +121,12 @@ internal fun MainActivity.tileTitle(t: Tile, pkg: String?): String =
 
 internal fun MainActivity.showTileOptions(t: Tile) {
     newDialog().setTitle(tileTitle(t,assignedPackage(t)))
-        .setItems(arrayOf("Trocar aplicativo", "Renomear", "Restaurar nome automático")) { _, index ->
+        .setItems(arrayOf("Trocar aplicativo", "Renomear", "Restaurar nome automático", "Trocar ícone")) { _, index ->
             when(index) {
                 0 -> pickApp(t,false)
                 1 -> renameTile(t)
                 2 -> { prefs.edit().remove("tile_name_"+t.key).apply();refreshTiles() }
+                3 -> showIconOptions(tileIconKey(t), tileTitle(t,assignedPackage(t)))
             }
         }.show()
 }
@@ -155,6 +156,10 @@ internal fun MainActivity.renameTile(t: Tile) {
 }
 
 internal fun MainActivity.tileIcon(t: Tile, pkg: String?): Drawable {
+    // Icone escolhido pelo usuario para este app/card (imagem, do launcher ou original) vence tudo.
+    LauncherIcons.override(this, pkg ?: ("tile:" + t.key), colAccent) { p ->
+        if (p.startsWith("@") || p.startsWith("tile:")) null else iconFor(p)
+    }?.let { return it }
     if (pkg == CAR) return CarSymbol(colAccent)
     if (prefs.getBoolean("ui_app_icons", false)) iconFor(pkg)?.let { return it }
     // App trocado pelo usuário: usa o ícone real do app em vez do desenho do card original.
