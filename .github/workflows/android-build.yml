@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Set up Java 17
@@ -40,26 +40,58 @@ jobs:
           umask 077
           printf '%s' "$FS_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/fs-launcher.jks"
           test -s "$RUNNER_TEMP/fs-launcher.jks"
-      - name: Build signed release APK
+      - name: Build launcher APK
+        id: build_launcher
+        continue-on-error: true
         env:
           FS_KEYSTORE_PATH: ${{ runner.temp }}/fs-launcher.jks
           FS_STORE_PASSWORD: ${{ secrets.FS_STORE_PASSWORD }}
           FS_KEY_ALIAS: ${{ secrets.FS_KEY_ALIAS }}
           FS_KEY_PASSWORD: ${{ secrets.FS_KEY_PASSWORD }}
         run: bash ./gradlew :app:assembleRelease --stacktrace --no-daemon
-      - name: Verify APK signature
+      - name: Build radio APK
+        id: build_radio
+        continue-on-error: true
+        env:
+          FS_KEYSTORE_PATH: ${{ runner.temp }}/fs-launcher.jks
+          FS_STORE_PASSWORD: ${{ secrets.FS_STORE_PASSWORD }}
+          FS_KEY_ALIAS: ${{ secrets.FS_KEY_ALIAS }}
+          FS_KEY_PASSWORD: ${{ secrets.FS_KEY_PASSWORD }}
+        run: bash ./gradlew :radio:assembleRelease --stacktrace --no-daemon
+      - name: Verify launcher APK signature
+        if: steps.build_launcher.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-      - name: Upload signed release APK
+      - name: Verify radio APK signature
+        if: steps.build_radio.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs radio/build/outputs/apk/release/radio-release.apk
+      - name: Upload signed launcher APK
+        if: steps.build_launcher.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: fs-launcher-release
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7
+      - name: Upload signed radio APK
+        if: steps.build_radio.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fs-radio-release
+          path: radio/build/outputs/apk/release/radio-release.apk
+          if-no-files-found: error
+          retention-days: 7
       - name: Remove temporary keystore
         if: always()
         shell: bash
         run: rm -f -- "$RUNNER_TEMP/fs-launcher.jks"
+      - name: Fail if any build failed
+        if: steps.build_launcher.outcome != 'success' || steps.build_radio.outcome != 'success'
+        run: |
+          echo "::error::launcher=${{ steps.build_launcher.outcome }} radio=${{ steps.build_radio.outcome }}"
+          exit 1
