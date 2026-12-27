@@ -2,6 +2,7 @@ package com.fabio.fsradio
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -41,6 +42,7 @@ class NearbyActivity : Activity() {
     private var loc: Location? = null
     private var lastDrawn: Location? = null
     private var lm: LocationManager? = null
+    private var importing = false
     private val locListener = object : LocationListener {
         override fun onLocationChanged(l: Location) {
             val first = loc == null
@@ -88,6 +90,13 @@ class NearbyActivity : Activity() {
         }
         header.addView(back)
         header.addView(label("Estações perto de você", 20f, cText, true), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(16) })
+        val imp = label("Importar", 16f, cAccent, true).apply {
+            gravity = Gravity.CENTER
+            background = surface(cCard, 14, cStroke)
+            isClickable = true
+            setOnClickListener { pickFile() }
+        }
+        header.addView(imp, LinearLayout.LayoutParams(dp(110), dp(44)).apply { setMargins(0, 0, dp(10), 0) })
         tabFm = tab("FM", false)
         tabAm = tab("AM", true)
         header.addView(tabFm, LinearLayout.LayoutParams(dp(90), dp(44)).apply { setMargins(dp(4), 0, dp(4), 0) })
@@ -117,6 +126,46 @@ class NearbyActivity : Activity() {
         tabAm.background = surface(if (am) cAccent else cCard, 14, if (am) 0 else cStroke)
         tabAm.setTextColor(if (am) cOnAccent else cText)
     }
+
+    // ------------------------------------------------------------ importar
+
+    private fun pickFile() {
+        if (importing) return
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(i, 21)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Esta central não tem seletor de arquivos.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("usa a API classica")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 21 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        importing = true
+        tvInfo.text = "Importando… pode levar alguns segundos."
+        Thread {
+            val msg = try {
+                val n = Stations.importFrom(applicationContext, uri)
+                "Importadas " + n + " estações de FM e AM."
+            } catch (e: Exception) {
+                "Erro ao importar: " + (e.message ?: e.javaClass.simpleName)
+            }
+            runOnUiThread {
+                importing = false
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                rebuild()
+                tvInfo.text = msg + "  " + tvInfo.text
+            }
+        }.start()
+    }
+
+    // ------------------------------------------------------------ localizacao
 
     override fun onStart() {
         super.onStart()
@@ -156,13 +205,21 @@ class NearbyActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------ lista
+
     private fun rebuild() {
         val l = loc ?: return
         lastDrawn = l
+        val total = Stations.all(this).size
         val list = Stations.nearby(this, l.latitude, l.longitude, am, if (am) 300.0 else 150.0, 80)
-        tvInfo.text = String.format(Locale("pt", "BR"), "Sua posição: %.3f, %.3f  ·  %d estações num raio de %d km (dados da Anatel, podem não estar no ar)",
-            l.latitude, l.longitude, list.size, if (am) 300 else 150)
+        val src = if (Stations.source.isEmpty()) "sem base" else "base " + Stations.source
+        tvInfo.text = String.format(Locale("pt", "BR"), "Sua posição: %.3f, %.3f  ·  %d estações num raio de %d km  ·  %s (%d). Dados da Anatel, podem não estar no ar.",
+            l.latitude, l.longitude, list.size, if (am) 300 else 150, src, total)
         listBox.removeAllViews()
+        if (total == 0) {
+            listBox.addView(label("Sem base de estações. Toque em Importar e escolha o ZIP ou o TV_FM_OM.csv da Anatel.", 16f, cMuted).apply { setPadding(dp(4), dp(8), dp(4), 0) })
+            return
+        }
         if (list.isEmpty()) {
             listBox.addView(label("Nenhuma estação encontrada perto daqui.", 16f, cMuted).apply { setPadding(dp(4), dp(8), dp(4), 0) })
             return
