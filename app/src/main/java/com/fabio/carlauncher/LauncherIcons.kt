@@ -21,10 +21,11 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Icones do launcher: conjunto embutido (desenhado no proprio launcher) e troca por app ou card.
- * Cada app/card pode estar em um modo: custom (imagem escolhida), oem (icone embutido), app (icone original) ou
- * padrao (comportamento automatico de antes). A chave e o pacote; "@apps" e "@car" sao os cards especiais e
- * "tile:<chave>" e um card sem app definido.
+ * Icones do launcher: conjunto embutido (desenhado no proprio launcher), estilo do launcher (silhueta do icone
+ * original na cor do tema) e troca por app ou card.
+ * Cada app/card pode estar em um modo: custom (imagem escolhida), oem (icone embutido), style (silhueta do original),
+ * app (icone original) ou padrao (comportamento automatico de antes). A chave e o pacote; "@apps" e "@car" sao os
+ * cards especiais e "tile:<chave>" e um card sem app definido.
  */
 object LauncherIcons {
     private const val FILE = "launcher_icons"
@@ -87,6 +88,12 @@ object LauncherIcons {
         sp(c).edit().putBoolean("drawer_set", on).apply()
     }
 
+    fun drawerUsesStyle(c: Context): Boolean = sp(c).getBoolean("drawer_style", false)
+
+    fun setDrawerStyle(c: Context, on: Boolean) {
+        sp(c).edit().putBoolean("drawer_style", on).apply()
+    }
+
     private val bitmapCache = HashMap<String, Pair<Long, Bitmap>>()
 
     private fun loadCustom(c: Context, key: String): Drawable? {
@@ -105,6 +112,7 @@ object LauncherIcons {
     fun override(c: Context, key: String, tint: Int, original: (String) -> Drawable?): Drawable? = when (mode(c, key)) {
         "custom" -> loadCustom(c, key)
         "oem" -> glyph(key, tint)
+        "style" -> LauncherStyleIcon.make(c, key, tint)
         "app" -> original(key)
         else -> null
     }
@@ -180,38 +188,45 @@ internal class LauncherGlyph(private val kind: String, tint: Int) : Drawable() {
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
-/** Icone da gaveta: troca escolhida, depois o conjunto do launcher (se ligado e houver desenho), depois o original. */
+/** Icone da gaveta: troca escolhida, depois o conjunto do launcher e a silhueta (se ligados), depois o original. */
 internal fun MainActivity.drawerIcon(pkg: String): Drawable? {
     val d = resources.displayMetrics.density
-    fun framed(g: Drawable): Drawable {
+    fun framed(g: Drawable, insetDp: Float): Drawable {
         val bg = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = 16f * d; setColor(colIconBg) }
-        return LayerDrawable(arrayOf(bg, InsetDrawable(g, (14f * d).toInt())))
+        return LayerDrawable(arrayOf(bg, InsetDrawable(g, (insetDp * d).toInt())))
     }
+    fun original(): Drawable? = try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
     when (LauncherIcons.mode(this, pkg)) {
         "custom" -> LauncherIcons.override(this, pkg, colAccent) { null }?.let { return it }
-        "oem" -> return framed(LauncherIcons.glyph(pkg, colAccent))
-        "app" -> return try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
+        "oem" -> return framed(LauncherIcons.glyph(pkg, colAccent), 14f)
+        "style" -> LauncherStyleIcon.make(this, pkg, colAccent)?.let { return framed(it, 8f) }
+        "app" -> return original()
     }
-    if (LauncherIcons.drawerUsesLauncherSet(this) && LauncherIcons.glyphKey(pkg) != null) return framed(LauncherIcons.glyph(pkg, colAccent))
-    return try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
+    if (LauncherIcons.drawerUsesLauncherSet(this) && LauncherIcons.glyphKey(pkg) != null) return framed(LauncherIcons.glyph(pkg, colAccent), 14f)
+    if (LauncherIcons.drawerUsesStyle(this)) LauncherStyleIcon.make(this, pkg, colAccent)?.let { return framed(it, 8f) }
+    return original()
 }
 
 internal fun MainActivity.tileIconKey(t: Tile): String = assignedPackage(t) ?: ("tile:" + t.key)
 
 internal fun MainActivity.showIconOptions(key: String, title: String) {
     val drawerSet = LauncherIcons.drawerUsesLauncherSet(this)
+    val drawerStyle = LauncherIcons.drawerUsesStyle(this)
     val current = when (LauncherIcons.mode(this, key)) {
         "custom" -> "imagem escolhida"
         "oem" -> "do launcher"
+        "style" -> "silhueta do original"
         "app" -> "original do app"
         else -> "padrão"
     }
     val options = arrayOf(
         "Escolher imagem da galeria",
         "Ícone do launcher (desenhado)",
+        "Estilo do launcher (silhueta do original)",
         "Ícone original do app",
         "Voltar ao padrão",
-        "Gaveta toda: " + (if (drawerSet) "ícones do launcher quando houver" else "ícones originais") + " (tocar para alternar)"
+        "Gaveta toda, desenhados: " + (if (drawerSet) "ligado" else "desligado") + " (tocar para alternar)",
+        "Gaveta toda, silhueta do original: " + (if (drawerStyle) "ligado" else "desligado") + " (tocar para alternar)"
     )
     newDialog().setTitle("Ícone de $title (agora: $current)")
         .setItems(options) { _, i ->
@@ -222,9 +237,17 @@ internal fun MainActivity.showIconOptions(key: String, title: String) {
                     android.widget.Toast.makeText(this, "Não foi possível abrir o seletor: " + e.message, android.widget.Toast.LENGTH_LONG).show()
                 }
                 1 -> { LauncherIcons.setMode(this, key, "oem"); refreshTiles() }
-                2 -> { LauncherIcons.setMode(this, key, "app"); refreshTiles() }
-                3 -> { LauncherIcons.clear(this, key); refreshTiles() }
-                4 -> { LauncherIcons.setDrawerSet(this, !drawerSet); refreshTiles() }
+                2 -> {
+                    if (LauncherStyleIcon.make(this, key, colAccent) == null) {
+                        android.widget.Toast.makeText(this, "Não consegui extrair a figura deste ícone.", android.widget.Toast.LENGTH_LONG).show()
+                    } else {
+                        LauncherIcons.setMode(this, key, "style"); refreshTiles()
+                    }
+                }
+                3 -> { LauncherIcons.setMode(this, key, "app"); refreshTiles() }
+                4 -> { LauncherIcons.clear(this, key); refreshTiles() }
+                5 -> { LauncherIcons.setDrawerSet(this, !drawerSet); refreshTiles() }
+                6 -> { LauncherIcons.setDrawerStyle(this, !drawerStyle); refreshTiles() }
             }
         }.setNegativeButton("Fechar", null).show()
 }
