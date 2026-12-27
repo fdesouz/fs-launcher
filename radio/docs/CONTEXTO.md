@@ -1,11 +1,9 @@
-# Contexto do projeto
+# Contexto do módulo FS Rádio
 
 ## Origem
 
 O FS Rádio nasceu de uma conversa sobre o FS Launcher (branch `feature/backup-drive`). O objetivo é ter um app de rádio
-melhor que o original da central, separado do launcher (APK e pacote próprios) para poder ser alterado sempre que
-necessário. Ele mora no mesmo repositório, no módulo `radio/`, para usar os mesmos segredos de assinatura. Um
-repositório `fdesouz/fs-radio` chegou a ser criado, mas ficou sem uso (o código está aqui).
+melhor que o original da central, separado do launcher (APK próprio) para poder ser alterado sempre que necessário.
 
 ## Aparelho
 
@@ -15,12 +13,13 @@ repositório `fdesouz/fs-radio` chegou a ser criado, mas ficou sem uso (o códig
 
 ## Decisões
 
-1. App separado, em módulo próprio do mesmo projeto, em vez de uma página dentro do launcher.
-2. Não substitui o serviço de fábrica: controla o `FMPlugService` pela interface Binder, sem AIDL (códigos em `PROTOCOLO.md`).
+1. App separado do launcher (APK e pacote próprios), mas no mesmo repositório, como módulo `radio/`. Assim usa os mesmos
+   segredos de assinatura e o mesmo workflow. Um repositório `fdesouz/fs-radio` chegou a ser criado e fica sem uso.
+2. Não substitui o serviço de fábrica: controla o `FMPlugService` pela interface Binder, sem AIDL (códigos de chamada em `PROTOCOLO.md`).
 3. A tela consulta o rádio a cada 500 ms, porque o callback não enviou nenhum evento nos testes.
 4. As estações salvas ficam no app, porque `favoriteCurrentFreq` não alterou o estado de favorito do serviço.
 5. A conexão usa o contexto do aplicativo para o rádio continuar tocando com a tela fechada.
-6. O workflow constrói launcher e rádio em passos independentes: se um falha, o outro ainda gera o APK.
+6. O workflow constrói o launcher e o rádio em passos separados: um erro em um não impede o APK do outro.
 
 ## Próximos passos
 

@@ -15,7 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Cliente do servico do radio de fabrica (com.hcn.autoradio, FMPlugService), interface IRadioServiceAPI.
- * Os codigos de chamada foram lidos do APK V.1.0.2512171412 e validados na central (ver radio/docs/PROTOCOLO.md).
+ * Os codigos de chamada foram lidos do APK V.1.0.2512171412 e validados na central (ver docs/PROTOCOLO.md).
  * A conexao e feita com o contexto do aplicativo, entao continua ativa quando a tela fecha e o radio segue tocando.
  */
 object RadioClient {
