@@ -75,6 +75,7 @@ object RadioClient {
     private var binding = false
     private var audioRequested = false
     private var stereoStreak = 0
+    @Volatile private var cbRegistered = false
     @Volatile private var polling = false
 
     private val main = Handler(Looper.getMainLooper())
@@ -154,12 +155,25 @@ object RadioClient {
 
     // ------------------------------------------------------------------ conexao
 
+    /** O servico de fabrica cria a lista de callbacks depois do onCreate: antes disso o registro da NullPointerException. */
+    private fun registerCb(attempt: Int) {
+        if (service == null || cbRegistered) return
+        val ok = tx(T_REGISTER_CB, { it.writeStrongBinder(callback) }) { true }
+        if (ok == true) {
+            cbRegistered = true
+            lastInfo = "callback registrado (tentativa " + (attempt + 1) + ")"
+        } else if (attempt < 25) {
+            io.postDelayed({ registerCb(attempt + 1) }, 1000)
+        }
+    }
+
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             service = binder
+            cbRegistered = false
             io.post {
                 tx(T_REGISTER_CLIENT, { it.writeStrongBinder(clientBinder) }) { }
-                tx(T_REGISTER_CB, { it.writeStrongBinder(callback) }) { }
+                registerCb(0)
                 if (autoAudio && !audioRequested) {
                     audioRequested = true
                     tx(T_REQ_PLAY) { it.readInt() }
@@ -170,11 +184,13 @@ object RadioClient {
 
         override fun onServiceDisconnected(name: ComponentName) {
             service = null
+            cbRegistered = false
             publish(State(false, state.band, state.freqKhz, false, "", false))
         }
 
         override fun onBindingDied(name: ComponentName) {
             service = null
+            cbRegistered = false
             binding = false
             try { appCtx?.unbindService(this) } catch (_: Throwable) { }
             publish(State(false, state.band, state.freqKhz, false, "", false))
@@ -222,6 +238,7 @@ object RadioClient {
             tx(T_UNREGISTER_CB, { it.writeStrongBinder(callback) }) { }
             tx(T_UNREGISTER_CLIENT) { }
             audioRequested = false
+            cbRegistered = false
             service = null
             binding = false
             try { appCtx?.unbindService(conn) } catch (_: Throwable) { }
