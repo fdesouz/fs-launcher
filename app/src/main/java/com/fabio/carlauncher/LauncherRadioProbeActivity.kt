@@ -35,7 +35,7 @@ import java.util.concurrent.Executors
 /**
  * Diagnostico do radio da central (com.hcn.autoradio V.1.0.2512171412).
  * Fala com o FMPlugService pela interface com.hcn.autoradio.IRadioServiceAPI usando os codigos de chamada lidos do APK
- * (sem AIDL). Nada e chamado sozinho alem do que cada botao faz; todas as chamadas e eventos vao para um relatorio de texto.
+ * (sem AIDL). Cada botao faz uma coisa; o "Teste automatico" roda a sequencia toda e salva o relatorio.
  */
 class LauncherRadioProbeActivity : Activity() {
     companion object {
@@ -90,6 +90,7 @@ class LauncherRadioProbeActivity : Activity() {
     private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private var monitoring = false
     private var lastMonitor = ""
+    @Volatile private var autoRunning = false
 
     private val clientBinder = Binder().apply { attachInterface(null, "com.fabio.carlauncher.radioprobe.client") }
 
@@ -147,7 +148,7 @@ class LauncherRadioProbeActivity : Activity() {
         }
     }
 
-    private fun <T> tx(name: String, code: Int, write: (Parcel) -> Unit = {}, read: (Parcel) -> T): T? {
+    private fun <T> tx(name: String, code: Int, write: (Parcel) -> Unit = {}, quiet: Boolean = false, read: (Parcel) -> T): T? {
         val b = service ?: run { say(name + ": sem conexão (toque em Conectar)"); return null }
         val d = Parcel.obtain()
         val r = Parcel.obtain()
@@ -157,7 +158,7 @@ class LauncherRadioProbeActivity : Activity() {
             b.transact(code, d, r, 0)
             r.readException()
             val v = read(r)
-            say(name + " [" + code + "] = " + v)
+            if (!quiet) say(name + " [" + code + "] = " + v)
             v
         } catch (e: Throwable) {
             say(name + " [" + code + "] FALHOU: " + e.javaClass.simpleName + " " + (e.message ?: ""))
@@ -211,6 +212,145 @@ class LauncherRadioProbeActivity : Activity() {
         registered = false
     }
 
+    // ------------------------------------------------------------------ teste automatico
+
+    private fun qBand(): Int? = tx("getCurrentBand", T_GET_BAND, {}, true) { it.readInt() }
+    private fun qFreq(): Int? = tx("getCurrentFreq", T_GET_FREQ, {}, true) { it.readInt() }
+    private fun qPs(): String? = tx("getCurrentFreqRdsPs", T_GET_RDS_PS, {}, true) { it.readString() }
+    private fun qBool(name: String, code: Int): Boolean? = tx(name, code, {}, true) { it.readInt() != 0 }
+
+    private fun snap(label: String): Int? {
+        val band = qBand()
+        val freq = qFreq()
+        val ps = qPs()
+        val stereo = qBool("IsStereo", T_IS_STEREO)
+        val fav = qBool("currentFreqIsFavorite", T_IS_FAV)
+        say("AUTO " + label + ": banda=" + band + " freq=" + freq + " ps=\"" + (ps ?: "") + "\" estereo=" + stereo + " favorita=" + fav)
+        return freq
+    }
+
+    private fun pause(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) { } }
+
+    private fun waitSeekEnd(label: String, timeoutMs: Long) {
+        val start = System.currentTimeMillis()
+        var idle = 0
+        var last = -1
+        while (System.currentTimeMillis() - start < timeoutMs) {
+            pause(500)
+            val seeking = qBool("IsSeek", T_IS_SEEK) ?: false
+            val f = qFreq() ?: -1
+            if (!seeking && f == last) idle++ else idle = 0
+            last = f
+            if (idle >= 3) break
+        }
+        say("AUTO " + label + ": busca terminou em " + (System.currentTimeMillis() - start) + " ms, freq=" + last)
+    }
+
+    private fun direction(label: String, before: Int?, after: Int?) {
+        if (before == null || after == null) { say("AUTO " + label + ": sem leitura para comparar"); return }
+        val verdict = when {
+            after > before -> "SOBE"
+            after < before -> "DESCE"
+            else -> "NÃO MUDOU"
+        }
+        say("AUTO RESULTADO " + label + ": " + before + " -> " + after + " (" + verdict + ")")
+    }
+
+    private fun autoTest() {
+        if (autoRunning) { say("O teste automático já está rodando."); return }
+        autoRunning = true
+        try {
+            say("===== TESTE AUTOMÁTICO: início =====")
+            if (service == null) {
+                connect()
+                var waited = 0
+                while (service == null && waited < 6000) { pause(250); waited += 250 }
+            }
+            if (service == null) { say("AUTO: sem conexão com o serviço; teste cancelado."); return }
+            if (!registered) registerAll()
+            pause(500)
+            val f0 = snap("estado inicial")
+            val b0 = qBand()
+
+            // 1) bandas: cinco toques voltam para a faixa inicial
+            say("AUTO --- bandas ---")
+            for (i in 1..5) {
+                callVoid("onBandEvent", T_BAND)
+                pause(1800)
+                snap("banda após toque " + i)
+            }
+            var guard = 0
+            while (qBand() != b0 && guard < 5) { callVoid("onBandEvent", T_BAND); pause(1800); guard++ }
+
+            // 2) sintonia direta (so na banda FM inicial)
+            say("AUTO --- sintonia direta ---")
+            for (v in listOf(90700, 98100)) {
+                callVoid("gotoFreq(" + v + ")", T_GOTO_FREQ) { it.writeInt(v) }
+                pause(1800)
+                snap("após gotoFreq(" + v + ")")
+            }
+            callVoid("gotoFreq2(\"101.3\")", T_GOTO_FREQ2) { it.writeString("101.3") }
+            pause(1800)
+            snap("após gotoFreq2(\"101.3\")")
+            callVoid("gotoFreq2(\"88100\")", T_GOTO_FREQ2) { it.writeString("88100") }
+            pause(1800)
+            snap("após gotoFreq2(\"88100\")")
+            callVoid("gotoFreqIndex(0)", T_GOTO_INDEX) { it.writeInt(0) }
+            pause(1800)
+            snap("após gotoFreqIndex(0)")
+            if (f0 != null) {
+                callVoid("gotoFreq(" + f0 + ")", T_GOTO_FREQ) { it.writeInt(f0) }
+                pause(1800)
+            }
+
+            // 3) passo
+            say("AUTO --- passo ---")
+            var before = snap("antes do passo")
+            callVoid("onManualUpEvent", T_MANUAL_UP); pause(1200)
+            var after = snap("depois de onManualUpEvent")
+            direction("onManualUpEvent", before, after)
+            before = after
+            callVoid("onManualDownEvent", T_MANUAL_DOWN); pause(1200)
+            after = snap("depois de onManualDownEvent")
+            direction("onManualDownEvent", before, after)
+
+            // 4) busca
+            say("AUTO --- busca ---")
+            before = snap("antes da busca")
+            callVoid("onSeekUpEvent", T_SEEK_UP)
+            waitSeekEnd("onSeekUpEvent", 45000)
+            after = snap("depois de onSeekUpEvent")
+            direction("onSeekUpEvent", before, after)
+            before = after
+            callVoid("onSeekDownEvent", T_SEEK_DOWN)
+            waitSeekEnd("onSeekDownEvent", 45000)
+            after = snap("depois de onSeekDownEvent")
+            direction("onSeekDownEvent", before, after)
+
+            // 5) favorito: alterna e volta ao estado original
+            say("AUTO --- favorito ---")
+            val fav0 = qBool("currentFreqIsFavorite", T_IS_FAV)
+            callVoid("favoriteCurrentFreq", T_FAVORITE); pause(800)
+            val fav1 = qBool("currentFreqIsFavorite", T_IS_FAV)
+            say("AUTO RESULTADO favorito: antes=" + fav0 + " depois=" + fav1)
+            if (fav1 != fav0) { callVoid("favoriteCurrentFreq", T_FAVORITE); pause(800); say("AUTO favorito restaurado: " + qBool("currentFreqIsFavorite", T_IS_FAV)) }
+
+            // 6) volta a estação inicial
+            if (f0 != null) {
+                callVoid("gotoFreq(" + f0 + ")", T_GOTO_FREQ) { it.writeInt(f0) }
+                pause(1800)
+                snap("final (voltando à estação inicial)")
+            }
+            pause(2000)
+            say("===== TESTE AUTOMÁTICO: fim =====")
+        } catch (e: Throwable) {
+            say("AUTO erro: " + e)
+        } finally {
+            autoRunning = false
+            saveReport()
+        }
+    }
+
     private val monitorTick = object : Runnable {
         override fun run() {
             if (!monitoring) return
@@ -251,6 +391,7 @@ class LauncherRadioProbeActivity : Activity() {
                     val dir = File(getExternalFilesDir(null), "export"); dir.mkdirs()
                     val f = File(dir, name); f.writeText(text); where = f.absolutePath
                 }
+                say("Relatório salvo em " + where)
                 ui.post { Toast.makeText(this, "Relatório salvo em " + where, Toast.LENGTH_LONG).show() }
             } catch (e: Throwable) {
                 ui.post { Toast.makeText(this, "Não foi possível salvar: " + e.message, Toast.LENGTH_LONG).show() }
@@ -283,6 +424,7 @@ class LauncherRadioProbeActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         })
         root.addView(row(
+            button("Teste automático (1 a 2 min)") { bg { autoTest() } },
             button("Conectar") { connect() },
             button("Registrar callback") { bg { registerAll() } },
             button("Desregistrar") { bg { unregisterAll() } },
@@ -309,7 +451,7 @@ class LauncherRadioProbeActivity : Activity() {
             button("Soltar áudio") { bg { callVoid("releasePlayAudio", T_REL_PLAY) } }
         ))
         input = EditText(this).apply {
-            hint = "valor (número ou texto, ex.: 9010 ou 90.1)"
+            hint = "valor (número ou texto, ex.: 90700)"
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
             setSingleLine()
@@ -356,7 +498,7 @@ class LauncherRadioProbeActivity : Activity() {
         say("FS Launcher - diagnóstico do rádio")
         say("Aparelho: " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")")
         say("Pacote do rádio: " + PKG + " versão " + version)
-        say("Sugestão: Conectar, Registrar callback, Ler estado; depois mude de estação e de banda e veja os eventos.")
+        say("Toque em Teste automático: ele conecta, registra e roda tudo sozinho, e salva o relatório no fim.")
     }
 
     override fun onDestroy() {
