@@ -1,8 +1,10 @@
 package com.fabio.fsradio
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -57,6 +59,9 @@ class MainActivity : Activity() {
     private var listKey = ""
     private var lastFreqSeen = -1
     private var lastChangeAt = 0L
+    private var annKey = ""
+    private var annMatch: StationNames.Match? = null
+    private var askedLoc = false
 
     private val listener: (RadioClient.State) -> Unit = { s -> last = s; render() }
 
@@ -260,6 +265,11 @@ class MainActivity : Activity() {
         RadioClient.start(this)
         presets = Presets.load(this)
         listKey = ""
+        annKey = ""
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED && !askedLoc) {
+            askedLoc = true
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), 31)
+        }
         RadioClient.addListener(listener)
         Rds.start { runOnUiThread { render() } }
     }
@@ -268,6 +278,12 @@ class MainActivity : Activity() {
         Rds.stop()
         RadioClient.removeListener(listener)
         super.onStop()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(code, perms, res)
+        annKey = ""
+        render()
     }
 
     // ------------------------------------------------------------------ tela
@@ -292,9 +308,28 @@ class MainActivity : Activity() {
 
         if (!scale.isDragging) setFreqText(s.band, if (s.connected || s.freqKhz > 0) s.freqKhz else 0)
         tvFreq.alpha = if (s.connected) 1f else 0.45f
+
+        // Nome pela base da Anatel (mesma frequencia e banda, perto da ultima localizacao)
+        var ann: StationNames.Match? = null
+        if (s.connected) {
+            val loc = StationNames.location(this)
+            val key = s.band.toString() + ":" + s.freqKhz + ":" + (loc != null)
+            if (key != annKey) {
+                annKey = key
+                annMatch = StationNames.find(this, s.band == RadioClient.BAND_AM, s.freqKhz, loc)
+            }
+            ann = annMatch
+        }
+
         val rdsPs = rds?.ps?.takeIf { it.isNotBlank() } ?: s.ps
-        tvName.text = if (s.connected) (currentPreset()?.name?.takeIf { it.isNotBlank() } ?: rdsPs) else ""
-        tvRt.text = if (s.connected) (rds?.rt ?: "") else ""
+        tvName.text = if (s.connected) {
+            currentPreset()?.name?.takeIf { it.isNotBlank() } ?: rdsPs.takeIf { it.isNotBlank() } ?: (ann?.st?.entity ?: "")
+        } else ""
+        val rt = rds?.rt ?: ""
+        tvRt.text = if (!s.connected) "" else if (rt.isNotBlank()) rt else if (ann != null) {
+            val d = if (ann.distKm < 10) String.format(Locale("pt", "BR"), "%.1f km", ann.distKm) else String.format(Locale("pt", "BR"), "%.0f km", ann.distKm)
+            ann.st.city + " - " + ann.st.uf + " · " + d
+        } else ""
         badgeStereo.visibility = if (s.stereo) View.VISIBLE else View.INVISIBLE
         val pty = rds?.pty ?: ""
         if (s.connected && pty.isNotBlank()) { badgePty.text = pty; badgePty.visibility = View.VISIBLE } else badgePty.visibility = View.INVISIBLE
@@ -387,7 +422,7 @@ class MainActivity : Activity() {
         val band = last.band
         val kHz = last.freqKhz
         val existing = presets.firstOrNull { it.band == band && it.kHz == kHz }
-        val suggestion = existing?.name ?: (Rds.info?.ps?.takeIf { it.isNotBlank() } ?: last.ps)
+        val suggestion = existing?.name ?: (Rds.info?.ps?.takeIf { it.isNotBlank() } ?: last.ps.takeIf { it.isNotBlank() } ?: (annMatch?.st?.entity ?: ""))
         val box = input("nome (opcional)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, suggestion)
         dialog().setTitle("Salvar " + fmtFull(band, kHz) + " (" + bandName(band) + ")")
             .setView(box)
