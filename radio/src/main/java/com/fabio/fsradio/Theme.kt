@@ -1,0 +1,173 @@
+package com.fabio.fsradio
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.widget.EditText
+import java.lang.ref.WeakReference
+import java.util.Calendar
+import java.util.TimeZone
+import java.util.WeakHashMap
+import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.tan
+
+/** Tema claro e escuro do FS Radio, com as mesmas cores do launcher. Modo: auto, day ou night. */
+object Theme {
+    class Pal(
+        val night: Boolean,
+        val bg: Int, val card: Int, val press: Int, val border: Int,
+        val accent: Int, val onAccent: Int, val text: Int, val muted: Int,
+        val iconBg: Int, val divider: Int, val ripple: Int,
+        val green: Int, val amber: Int, val danger: Int,
+        val tick: Int, val tickMajor: Int
+    )
+
+    private fun c(s: String) = Color.parseColor(s)
+
+    val NIGHT = Pal(
+        true, c("#111418"), c("#20252D"), c("#35475C"), Color.TRANSPARENT,
+        c("#A8C7FA"), c("#0B1220"), c("#E3E7ED"), c("#A9B1BC"),
+        c("#2C394B"), c("#37414F"), Color.argb(45, 168, 199, 250),
+        c("#81C995"), c("#FDD663"), c("#F28B82"),
+        c("#4A5666"), c("#8A97A8")
+    )
+
+    val DAY = Pal(
+        false, c("#EDF0F5"), c("#FFFFFF"), c("#DCE6F4"), c("#D7DEE8"),
+        c("#1A5FB4"), c("#FFFFFF"), c("#161B22"), c("#556070"),
+        c("#E4EDF9"), c("#CBD4E0"), Color.argb(40, 26, 95, 180),
+        c("#1E7B34"), c("#B26A00"), c("#B3261E"),
+        c("#9AA6B6"), c("#5E6B7C")
+    )
+
+    @Volatile var current: Pal = NIGHT
+        private set
+
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("fsradio", Context.MODE_PRIVATE)
+
+    fun mode(ctx: Context): String = prefs(ctx).getString("ui_theme_mode", "auto") ?: "auto"
+
+    fun setMode(ctx: Context, m: String) { prefs(ctx).edit().putString("ui_theme_mode", m).apply() }
+
+    fun label(ctx: Context): String = when (mode(ctx)) {
+        "day" -> "Claro"
+        "night" -> "Escuro"
+        else -> "Automático"
+    }
+
+    private fun norm(x: Int) = ((x % 1440) + 1440) % 1440
+
+    /** Nascer e por do sol em minutos do dia, pela localizacao (formula NOAA simplificada). */
+    private fun sunMinutes(lat: Double, lon: Double): IntArray? {
+        val cal = Calendar.getInstance()
+        val n = cal.get(Calendar.DAY_OF_YEAR)
+        val g = 2.0 * PI / 365.0 * (n - 1)
+        val eq = 229.18 * (0.000075 + 0.001868 * cos(g) - 0.032077 * sin(g) - 0.014615 * cos(2 * g) - 0.040849 * sin(2 * g))
+        val decl = 0.006918 - 0.399912 * cos(g) + 0.070257 * sin(g) - 0.006758 * cos(2 * g) + 0.000907 * sin(2 * g) -
+            0.002697 * cos(3 * g) + 0.00148 * sin(3 * g)
+        val latR = Math.toRadians(lat)
+        val cosH = cos(Math.toRadians(90.833)) / (cos(latR) * cos(decl)) - tan(latR) * tan(decl)
+        if (cosH < -1.0 || cosH > 1.0) return null
+        val ha = Math.toDegrees(acos(cosH))
+        val off = TimeZone.getDefault().getOffset(cal.timeInMillis) / 60000
+        val rise = norm((720 - 4 * (lon + ha) - eq + off).roundToInt())
+        val set = norm((720 - 4 * (lon - ha) - eq + off).roundToInt())
+        return intArrayOf(rise, set)
+    }
+
+    fun computeNight(ctx: Context): Boolean = when (mode(ctx)) {
+        "day" -> false
+        "night" -> true
+        else -> {
+            val cal = Calendar.getInstance()
+            val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            var rise = 6 * 60
+            var set = 18 * 60
+            val loc = StationNames.location(ctx)
+            if (loc != null) {
+                val s = try { sunMinutes(loc.latitude, loc.longitude) } catch (_: Exception) { null }
+                if (s != null && s[0] < s[1]) { rise = s[0]; set = s[1] }
+            }
+            now < rise || now >= set
+        }
+    }
+
+    /** Escolhe a paleta do momento; chamar no onCreate de cada tela, antes de montar as views. */
+    fun init(ctx: Context): Pal {
+        current = if (computeNight(ctx)) NIGHT else DAY
+        return current
+    }
+
+    // ------------------------------------------------------------------ janelas
+
+    private val windows = WeakHashMap<Activity, MutableList<WeakReference<AlertDialog>>>()
+
+    fun builder(host: Activity): AlertDialog.Builder = object : AlertDialog.Builder(
+        host,
+        if (current.night) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert
+    ) {
+        override fun create(): AlertDialog {
+            val dialog = super.create()
+            val list = windows.getOrPut(host) { mutableListOf() }
+            list.removeAll { it.get() == null }
+            list.add(WeakReference(dialog))
+            return dialog
+        }
+
+        override fun show(): AlertDialog = create().also { it.show() }
+    }
+
+    fun hasOpen(host: Activity): Boolean = windows[host]?.any { it.get()?.isShowing == true } == true
+
+    fun input(host: Activity, hint: String, type: Int, text: String = ""): EditText {
+        val ctx = builder(host).context
+        val p = current
+        val d = host.resources.displayMetrics.density
+        fun dp(n: Int) = (n * d + 0.5f).toInt()
+        val border = if (p.night) c("#64748B") else c("#8996A8")
+        fun shape(stroke: Int) = GradientDrawable().apply {
+            setColor(if (p.night) c("#20252D") else c("#F3F5F8"))
+            cornerRadius = dp(8).toFloat()
+            setStroke(dp(2).coerceAtLeast(1), stroke)
+        }
+        return EditText(ctx).apply {
+            this.hint = hint
+            inputType = type
+            setSingleLine()
+            setText(text)
+            setTextColor(p.text)
+            setHintTextColor(p.muted)
+            textSize = 18f
+            highlightColor = Color.argb(80, Color.red(p.accent), Color.green(p.accent), Color.blue(p.accent))
+            backgroundTintList = null
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), shape(p.accent))
+                addState(intArrayOf(), shape(border))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            minimumHeight = dp(48)
+            selectAll()
+        }
+    }
+
+    fun showChooser(host: Activity, onChanged: () -> Unit) {
+        val modes = arrayOf("auto", "day", "night")
+        val names = arrayOf("Automático (nascer e pôr do sol)", "Sempre claro", "Sempre escuro")
+        val cur = modes.indexOf(mode(host)).coerceAtLeast(0)
+        builder(host).setTitle("Tema")
+            .setSingleChoiceItems(names, cur) { d, which ->
+                d.dismiss()
+                setMode(host, modes[which])
+                onChanged()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+}

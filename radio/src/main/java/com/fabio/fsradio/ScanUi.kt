@@ -13,7 +13,7 @@ object ScanUi {
     @Volatile private var running = false
     private val noop: (RadioClient.State) -> Unit = { }
 
-    private fun dialog(a: Activity) = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+    private fun dialog(a: Activity): AlertDialog.Builder = Theme.builder(a)
 
     fun start(a: Activity, onFinished: () -> Unit) {
         if (running) return

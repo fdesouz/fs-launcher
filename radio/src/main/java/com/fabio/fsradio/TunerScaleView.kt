@@ -13,8 +13,8 @@ import android.view.View
 import kotlin.math.roundToInt
 
 /**
- * Regua de sintonia: escala da banda com marcas das estações salvas e uma agulha na frequência atual.
- * Arrastar a agulha escolhe a frequência; ao soltar, ela é sintonizada.
+ * Regua de sintonia: escala da banda com marcas das estacoes salvas e uma agulha na frequencia atual.
+ * Arrastar a agulha escolhe a frequencia; ao soltar, ela e sintonizada. As cores vem do tema.
  */
 class TunerScaleView(context: Context) : View(context) {
     var band = 0
@@ -28,11 +28,13 @@ class TunerScaleView(context: Context) : View(context) {
 
     private val d = resources.displayMetrics.density
     private val sd = resources.displayMetrics.scaledDensity
-    private val accent = Color.parseColor("#A8C7FA")
-    private val tick = Color.parseColor("#4A5666")
-    private val tickMajor = Color.parseColor("#8A97A8")
-    private val label = Color.parseColor("#A9B1BC")
-    private val markColor = Color.parseColor("#FDD663")
+    private val pal = Theme.current
+    private val accent = pal.accent
+    private val glow = Color.argb(70, Color.red(pal.accent), Color.green(pal.accent), Color.blue(pal.accent))
+    private val tick = pal.tick
+    private val tickMajor = pal.tickMajor
+    private val label = pal.muted
+    private val markColor = pal.amber
 
     private var shown = -1f
     private var target = 0
@@ -112,7 +114,7 @@ class TunerScaleView(context: Context) : View(context) {
         if (at > 0f) {
             val nx = xOf(at.coerceIn(min.toFloat(), max.toFloat()))
             paint.style = Paint.Style.STROKE
-            paint.color = Color.argb(70, 168, 199, 250)
+            paint.color = glow
             paint.strokeWidth = 9f * d
             c.drawLine(nx, top - 4f * d, nx, h - 2f * d, paint)
             paint.color = accent
