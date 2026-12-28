@@ -175,6 +175,7 @@ class MainActivity : Activity() {
             includeFontPadding = false
             isClickable = true
             setOnClickListener { showTuneDialog() }
+            setOnLongClickListener { saveOrManage(); true }
             setAutoSizeTextTypeUniformWithConfiguration(44, 150, 2, TypedValue.COMPLEX_UNIT_SP)
         }
         left.addView(tvFreq, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
@@ -183,6 +184,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            isClickable = true
+            setOnLongClickListener { saveOrManage(); true }
         }
         left.addView(tvName, LinearLayout.LayoutParams(-1, -2))
 
@@ -286,9 +289,42 @@ class MainActivity : Activity() {
         render()
     }
 
+    @Deprecated("usa a API classica")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        if (requestCode == 41) {
+            try {
+                contentResolver.openOutputStream(uri)?.use { it.write(Presets.exportJson(this).toByteArray(Charsets.UTF_8)) }
+                Toast.makeText(this, "Estações salvas exportadas (" + presets.size + ").", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "Erro ao exportar: " + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+            }
+        } else if (requestCode == 42) {
+            try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                val n = Presets.importJson(this, text)
+                presets = Presets.load(this)
+                listKey = ""
+                render()
+                Toast.makeText(this, "Importadas " + n + " estações novas.", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "Erro ao importar: " + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ tela
 
     private fun currentPreset(): Presets.Item? = presets.firstOrNull { it.band == last.band && it.kHz == last.freqKhz }
+
+    /** Toque longo na frequencia ou no nome: salvar a estacao sintonizada, ou renomear/remover se ja estiver salva. */
+    private fun saveOrManage() {
+        if (!last.connected) { Toast.makeText(this, "Sem conexão com o rádio.", Toast.LENGTH_SHORT).show(); return }
+        val ex = currentPreset()
+        if (ex != null) showPresetMenu(ex) else showSaveDialog()
+    }
 
     private fun render() {
         val s = last
@@ -359,7 +395,7 @@ class MainActivity : Activity() {
     private fun rebuildList() {
         listBox.removeAllViews()
         if (presets.isEmpty()) {
-            listBox.addView(label("Nenhuma estação salva. Sintonize e toque em Salvar.", 16f, cMuted).apply {
+            listBox.addView(label("Nenhuma estação salva. Sintonize e toque em Salvar, ou use Varrer.", 16f, cMuted).apply {
                 setPadding(dp(4), dp(8), dp(4), 0)
             })
             return
@@ -454,6 +490,31 @@ class MainActivity : Activity() {
             }.setNegativeButton("Fechar", null).show()
     }
 
+    private fun exportPresets() {
+        try {
+            val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "fsradio-estacoes.json")
+            }
+            startActivityForResult(i, 41)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Esta central não tem seletor de arquivos.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importPresets() {
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(i, 42)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Esta central não tem seletor de arquivos.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun showMenu() {
         val items = arrayOf(
             "Estações perto de você",
@@ -463,7 +524,9 @@ class MainActivity : Activity() {
             "Ligar o áudio ao abrir: " + (if (RadioClient.autoAudio) "sim" else "não") + " (tocar para trocar)",
             "Desligar o rádio e sair",
             "Informação técnica: " + RadioClient.info(),
-            "Diagnóstico do RDS"
+            "Diagnóstico do RDS",
+            "Exportar estações salvas",
+            "Importar estações salvas"
         )
         dialog().setTitle("FS Rádio")
             .setItems(items) { _, i ->
@@ -476,6 +539,8 @@ class MainActivity : Activity() {
                     5 -> { RadioClient.shutdown(); finish() }
                     6 -> Toast.makeText(this, RadioClient.info(), Toast.LENGTH_LONG).show()
                     7 -> dialog().setTitle("Diagnóstico do RDS").setMessage(Rds.diag()).setPositiveButton("Fechar", null).show()
+                    8 -> exportPresets()
+                    9 -> importPresets()
                 }
             }.setNegativeButton("Fechar", null).show()
     }

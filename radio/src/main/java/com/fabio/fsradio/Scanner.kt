@@ -20,6 +20,11 @@ object Scanner {
         return false
     }
 
+    private fun curPs(): String {
+        val a = RadioClient.state.ps
+        return if (a.isNotBlank()) a else (Rds.info?.ps ?: "")
+    }
+
     fun scan(target: Int, onProgress: (String) -> Unit): List<Found> {
         val name = RadioClient.BAND_NAMES.getOrElse(target) { "?" }
         onProgress(name + ": preparando…")
@@ -35,6 +40,7 @@ object Scanner {
         while (!cancel && iter < 400) {
             iter++
             val before = RadioClient.state.freqKhz
+            val beforePs = curPs()
             RadioClient.seek(true)
             // O aviso "buscando" do radio nao e confiavel: so conta a frequencia mudar e depois ficar parada.
             val moved = waitFor(9000) { it.freqKhz != before }
@@ -56,12 +62,21 @@ object Scanner {
             }
             if (cancel) break
 
+            // Espera ate 4 s pelo nome do RDS da estacao nova (o nome da estacao anterior nao vale).
+            val rdsEnd = SystemClock.elapsedRealtime() + 4000
+            while (!cancel && SystemClock.elapsedRealtime() < rdsEnd) {
+                val p = curPs()
+                if (p.isNotBlank() && p != beforePs) break
+                pause(250)
+            }
+            if (cancel) break
+
             val s = RadioClient.state
             val f = s.freqKhz
             stuck = 0
             if (found.containsKey(f)) break
-            val rds = Rds.info
-            val ps = if (s.ps.isNotBlank()) s.ps else (rds?.ps ?: "")
+            var ps = curPs()
+            if (ps == beforePs) ps = ""
             found[f] = ps
             val txt = if (target == RadioClient.BAND_AM) f.toString() + " kHz" else String.format(java.util.Locale("pt", "BR"), "%.1f MHz", f / 1000.0)
             onProgress(name + ": " + found.size + " estações achadas · última em " + txt)

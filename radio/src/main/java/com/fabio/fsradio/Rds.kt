@@ -20,6 +20,7 @@ object Rds {
     private const val T_GET_INFO = 12
 
     @Volatile private var running = false
+    val isRunning: Boolean get() = running
     private var onUpdate: (() -> Unit)? = null
     private var binder: IBinder? = null
     private var checked = 0

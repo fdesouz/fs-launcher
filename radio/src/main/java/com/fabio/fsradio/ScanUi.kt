@@ -63,8 +63,10 @@ object ScanUi {
         val items = Presets.load(a)
         var n = 0
         for (f in found) {
-            if (items.any { it.band == f.band && it.kHz == f.kHz }) continue
-            items.add(Presets.Item(f.band, f.kHz, nameFor(a, loc, f)))
+            val name = nameFor(a, loc, f)
+            val ex = items.firstOrNull { it.band == f.band && it.kHz == f.kHz }
+            if (ex != null) { if (ex.name.isBlank() && name.isNotBlank()) ex.name = name; continue }
+            items.add(Presets.Item(f.band, f.kHz, name))
             n++
         }
         items.sortWith(compareBy({ it.band }, { it.kHz }))
@@ -78,6 +80,8 @@ object ScanUi {
         Scanner.cancel = false
         RadioClient.start(a)
         RadioClient.addListener(noop)
+        val startedRds = !Rds.isRunning
+        if (startedRds) Rds.start { }
         val d = dialog(a).setTitle("Varrendo…").setMessage("Iniciando…").setCancelable(false)
             .setNegativeButton("Cancelar") { _, _ -> Scanner.cancel = true }.create()
         d.show()
@@ -97,6 +101,7 @@ object ScanUi {
             val cancelled = Scanner.cancel
             a.runOnUiThread {
                 RadioClient.removeListener(noop)
+                if (startedRds) Rds.stop()
                 try { d.dismiss() } catch (_: Exception) { }
                 running = false
                 val msg = (if (error != null) "Erro na varredura: " + error + ". " else if (cancelled) "Varredura cancelada. " else "Varredura concluída. ") +
