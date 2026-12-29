@@ -92,6 +92,7 @@ internal fun MainActivity.showSystemMenu() {
         "Android e permissões" to { showAndroidMenu() },
         "Todos os apps" to { showDrawer() },
         iconLabel to { toggleMaintenanceIcon() },
+        "Atualizar o app" to { showUpdateDialog() },
         "Atualizar previsão do tempo" to { weatherAt=0L;weatherFailed=false;maybeFetchWeather() },
         "Restaurar atalhos originais" to {
             newDialog().setTitle("Restaurar atalhos?").setMessage("Os atalhos e seus nomes personalizados serão redefinidos.")

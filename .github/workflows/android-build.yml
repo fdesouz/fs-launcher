@@ -4,7 +4,7 @@ on:
     branches: [main, feature/backup-drive, feature/fsradio, feature/app-unico]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -67,7 +67,20 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7
+      # Release publica para o atualizador do app: tag v0.7.<execucao> (= versionCode). Fora da main vira pre-lancamento (teste).
+      - name: Publish GitHub release
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v0.7.${GITHUB_RUN_NUMBER}"
+          cp app/build/outputs/apk/release/app-release.apk "fs-launcher-${TAG}.apk"
+          FLAGS=""
+          if [[ "${GITHUB_REF_NAME}" != "main" ]]; then FLAGS="--prerelease"; fi
+          gh release create "$TAG" "fs-launcher-${TAG}.apk" --target "$GITHUB_SHA" --title "FS Launcher ${TAG#v}" --notes "Build de ${GITHUB_REF_NAME} (${GITHUB_SHA::7})" $FLAGS
       - name: Remove temporary keystore
         if: always()
         shell: bash
-        run: rm -f -- "$RUNNER_TEMP/fs-launcher.jks"
+        run: rm -f -- "$RUNNER_TEMP/keystore-never" "$RUNNER_TEMP/fs-launcher.jks"
