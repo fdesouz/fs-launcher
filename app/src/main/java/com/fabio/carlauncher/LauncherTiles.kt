@@ -88,14 +88,19 @@ internal fun MainActivity.refreshTiles() {
     }
 }
 
+/**
+ * App do card: o escolhido pelo usuário; sem escolha, o card Rádio abre o FS Rádio (deste app) e os demais
+ * usam o padrão. Quem já trocou o card mantém a escolha (inclusive vazio, de "Limpar").
+ */
 internal fun MainActivity.assignedPackage(t: Tile): String? {
     val saved = prefs.getString("tile_" + t.key, null)
-    val pkg = saved ?: t.defaultPkg
+    val pkg = saved ?: (if (t.key == "radio") FS_RADIO else t.defaultPkg)
     return if (pkg.isNullOrEmpty()) null else pkg
 }
 
 internal fun MainActivity.iconFor(pkg: String?): Drawable? {
     if (pkg == null || pkg == APPS || pkg == CAR) return null
+    if (internalApp(pkg) != null) return internalIcon(pkg)
     return try {
         packageManager.getApplicationIcon(pkg)
     } catch (e: Exception) {
@@ -103,10 +108,13 @@ internal fun MainActivity.iconFor(pkg: String?): Drawable? {
     }
 }
 
-internal fun MainActivity.appLabel(pkg: String): String? = try {
-    packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-} catch (e: Exception) {
-    null
+internal fun MainActivity.appLabel(pkg: String): String? {
+    internalApp(pkg)?.let { return it.label }
+    return try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: Exception) {
+        null
+    }
 }
 
 internal fun MainActivity.automaticTileTitle(t: Tile, pkg: String?): String = when {
@@ -122,8 +130,8 @@ internal fun MainActivity.tileTitle(t: Tile, pkg: String?): String =
 internal fun MainActivity.showTileOptions(t: Tile) {
     val pkg = assignedPackage(t)
     val items = arrayListOf("Trocar aplicativo", "Renomear", "Restaurar nome automático", "Trocar ícone")
-    // Diagnóstico só aparece quando o card aponta para o rádio da central.
-    if (pkg == LauncherRadioProbeActivity.PKG) items.add("Diagnóstico do rádio")
+    // Diagnóstico aparece quando o card aponta para o rádio da central ou para o FS Rádio.
+    if (pkg == LauncherRadioProbeActivity.PKG || pkg == FS_RADIO) items.add("Diagnóstico do rádio")
     newDialog().setTitle(tileTitle(t,pkg))
         .setItems(items.toTypedArray()) { _, index ->
             when(index) {
@@ -169,6 +177,8 @@ internal fun MainActivity.tileIcon(t: Tile, pkg: String?): Drawable {
     }?.let { return it }
     if (pkg == CAR) return CarSymbol(colAccent)
     if (prefs.getBoolean("ui_app_icons", false)) iconFor(pkg)?.let { return it }
+    // Apps internos (FS Rádio, FS Manutenção): desenho do conjunto do launcher.
+    internalApp(pkg)?.let { return OemSymbol(it.glyph, colAccent) }
     // App trocado pelo usuário: usa o ícone real do app em vez do desenho do card original.
     if (pkg != null && pkg != APPS && pkg != t.defaultPkg) iconFor(pkg)?.let { return it }
     return OemSymbol(if (pkg == APPS) "apps" else t.key, colAccent)
@@ -273,7 +283,10 @@ internal fun MainActivity.buildDrawer() {
         }
         setOnItemLongClickListener { _, _, position, _ ->
             val a = adapter as? AppAdapter
-            a?.let { showAppOptions(it.apps[position]) }
+            a?.let {
+                val app = it.apps[position]
+                if (internalApp(app.pkg) != null) showInternalOptions(app) else showAppOptions(app)
+            }
             true
         }
     }
@@ -314,9 +327,12 @@ internal fun MainActivity.loadApps(showAll: Boolean): List<AppEntry> {
         Toast.makeText(this, "Não consegui listar os apps: " + e.message, Toast.LENGTH_LONG).show()
         emptyList()
     }
-    return list
+    // O próprio pacote fica de fora; os apps internos (FS Rádio, FS Manutenção) entram pela lista INTERNAL_APPS.
+    val others = list
         .filter { it.pkg != packageName }
         .distinctBy { it.pkg }
+    val internals = INTERNAL_APPS.map { AppEntry(it.label, it.key) }
+    return (others + internals)
         .map { AppEntry(appAlias(it.pkg) ?: it.label, it.pkg) }
         .sortedBy { it.label.lowercase() }
 }
@@ -331,6 +347,7 @@ internal fun MainActivity.launchPackage(pkg: String): Boolean {
         carPage?.show()
         return true
     }
+    if (internalApp(pkg) != null) return launchInternal(pkg)
     val pm = packageManager
     var intent: Intent? = pm.getLaunchIntentForPackage(pkg)
 
@@ -369,7 +386,7 @@ internal fun MainActivity.saveTile(t: Tile, pkg: String) {
 
 internal fun MainActivity.pickApp(t: Tile, showAll: Boolean) {
     val apps = listOf(AppEntry("Todos os apps (gaveta)", APPS)) + loadApps(showAll)
-    val names = apps.map { if (it.pkg == APPS) it.label else it.label + "   (" + it.pkg + ")" }.toTypedArray()
+    val names = apps.map { if (it.pkg == APPS) it.label else if (internalApp(it.pkg) != null) it.label + "   (neste app)" else it.label + "   (" + it.pkg + ")" }.toTypedArray()
     newDialog()
         .setTitle("Escolher app para " + t.label)
         .setItems(names) { _, i -> saveTile(t, apps[i].pkg) }

@@ -25,7 +25,8 @@ import kotlin.math.min
  * original na cor do tema) e troca por app ou card.
  * Cada app/card pode estar em um modo: custom (imagem escolhida), oem (icone embutido), style (silhueta do original),
  * app (icone original) ou padrao (comportamento automatico de antes). A chave e o pacote; "@apps" e "@car" sao os
- * cards especiais e "tile:<chave>" e um card sem app definido.
+ * cards especiais, "@fsradio" e "@manutencao" sao os apps internos (ver LauncherInternalApps) e "tile:<chave>" e um
+ * card sem app definido.
  */
 object LauncherIcons {
     private const val FILE = "launcher_icons"
@@ -56,7 +57,9 @@ object LauncherIcons {
         "com.android.chrome" to "browser",
         "com.google.android.gm" to "mail",
         "@apps" to "apps",
-        "@car" to "car"
+        "@car" to "car",
+        "@fsradio" to "radio",
+        "@manutencao" to "settings"
     )
     private val oemKinds = setOf("radio", "music", "nav", "phone", "apps", "eq", "camera", "gallery", "settings", "files")
 
@@ -195,7 +198,11 @@ internal fun MainActivity.drawerIcon(pkg: String): Drawable? {
         val bg = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = 16f * d; setColor(colIconBg) }
         return LayerDrawable(arrayOf(bg, InsetDrawable(g, (insetDp * d).toInt())))
     }
-    fun original(): Drawable? = try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
+    fun original(): Drawable? =
+        if (internalApp(pkg) != null) internalIcon(pkg)
+        else try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
+    // Apps internos sem escolha do usuario: desenho do conjunto do launcher.
+    if (internalApp(pkg) != null && LauncherIcons.mode(this, pkg).isEmpty()) return framed(LauncherIcons.glyph(pkg, colAccent), 14f)
     when (LauncherIcons.mode(this, pkg)) {
         "custom" -> LauncherIcons.override(this, pkg, colAccent) { null }?.let { return it }
         "oem" -> return framed(LauncherIcons.glyph(pkg, colAccent), 14f)
