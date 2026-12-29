@@ -18,7 +18,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.tan
 
-/** Tema claro e escuro do FS Radio, com as mesmas cores do launcher. Modo: auto, day ou night. */
+/**
+ * Tema claro e escuro do FS Radio, com as mesmas cores do launcher. Modo: auto, day ou night.
+ * O modo e unico: vem do arquivo de preferencias do launcher (mesmo APK), entao trocar o tema em um muda o outro.
+ */
 object Theme {
     class Pal(
         val night: Boolean,
@@ -50,11 +53,12 @@ object Theme {
     @Volatile var current: Pal = NIGHT
         private set
 
-    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("fsradio", Context.MODE_PRIVATE)
+    /** Preferencias do launcher: guardam o modo do tema e o nascer e o por do sol do dia. */
+    private fun launcherPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
-    fun mode(ctx: Context): String = prefs(ctx).getString("ui_theme_mode", "auto") ?: "auto"
+    fun mode(ctx: Context): String = launcherPrefs(ctx).getString("ui_theme_mode", "auto") ?: "auto"
 
-    fun setMode(ctx: Context, m: String) { prefs(ctx).edit().putString("ui_theme_mode", m).apply() }
+    fun setMode(ctx: Context, m: String) { launcherPrefs(ctx).edit().putString("ui_theme_mode", m).apply() }
 
     fun label(ctx: Context): String = when (mode(ctx)) {
         "day" -> "Claro"
@@ -90,10 +94,17 @@ object Theme {
             val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
             var rise = 6 * 60
             var set = 18 * 60
-            val loc = StationNames.location(ctx)
-            if (loc != null) {
-                val s = try { sunMinutes(loc.latitude, loc.longitude) } catch (_: Exception) { null }
-                if (s != null && s[0] < s[1]) { rise = s[0]; set = s[1] }
+            val lp = launcherPrefs(ctx)
+            if (lp.contains("sun_rise_min") && lp.contains("sun_set_min")) {
+                // Mesmo horario que o launcher usa, para os dois trocarem juntos.
+                rise = lp.getInt("sun_rise_min", rise)
+                set = lp.getInt("sun_set_min", set)
+            } else {
+                val loc = StationNames.location(ctx)
+                if (loc != null) {
+                    val s = try { sunMinutes(loc.latitude, loc.longitude) } catch (_: Exception) { null }
+                    if (s != null && s[0] < s[1]) { rise = s[0]; set = s[1] }
+                }
             }
             now < rise || now >= set
         }
