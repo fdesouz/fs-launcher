@@ -83,4 +83,4 @@ jobs:
       - name: Remove temporary keystore
         if: always()
         shell: bash
-        run: rm -f -- "$RUNNER_TEMP/keystore-never" "$RUNNER_TEMP/fs-launcher.jks"
+        run: rm -f -- "$RUNNER_TEMP/fs-launcher.jks"

@@ -17,6 +17,7 @@ object LauncherObdHolder {
         seedDefaultAddress(context.applicationContext)
         val created = LauncherObdManager(context.applicationContext)
         instance = created
+        LauncherAdvisor.start(context.applicationContext)
         return created
     }
 

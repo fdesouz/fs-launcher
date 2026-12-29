@@ -84,7 +84,16 @@ internal fun MainActivity.showTripObdMenu() {
             toast("Leitor OBD2 desvinculado.")
         },
         "Telemetria CVT (JF011E)" to { telemetryUi.show() },
-        "Teste CAN da central (cinto, portas, volante)" to { LauncherCanTest(this).show() }
+        "Teste CAN da central (cinto, portas, volante)" to { LauncherCanTest(this).show() },
+        ("Avisos do carro: " + (if (LauncherAdvisor.enabled(this)) "ligados" else "desligados") + " (tocar para trocar)") to {
+            LauncherAdvisor.setEnabled(this, !LauncherAdvisor.enabled(this))
+            toast(if (LauncherAdvisor.enabled(this)) "Avisos do carro ligados." else "Avisos do carro desligados.")
+        },
+        ("Bipe nos avisos críticos: " + (if (LauncherAdvisor.beepEnabled(this)) "ligado" else "desligado") + " (tocar para trocar)") to {
+            LauncherAdvisor.setBeep(this, !LauncherAdvisor.beepEnabled(this))
+            toast(if (LauncherAdvisor.beepEnabled(this)) "Bipe ligado." else "Bipe desligado.")
+        },
+        "Testar um aviso" to { LauncherAdvisor.demo(this) }
     )
     newDialog().setTitle("Viagem e OBD2").setItems(entries.map { it.first }.toTypedArray()) { _, i -> entries[i].second() }.show()
 }
