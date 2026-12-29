@@ -28,11 +28,13 @@ internal object LauncherAdvisor {
     private const val CONFIRM_MS = 10000L
     private const val BATTERY_GRACE_MS = 30000L
 
-    // Limites iniciais (ajustaveis depois de alguns dias de uso)
-    private const val ENGINE_WARN = 106.0
-    private const val ENGINE_CRIT = 112.0
-    private const val CVT_WARN = 100.0
-    private const val CVT_CRIT = 110.0
+    // Motor e CVT: espelham coolantTempColor e cvtTempColor (LauncherCarPage.kt). Atencao = ambar, critico = vermelho.
+    // Se mudar os limites de cor la, mude aqui tambem.
+    private const val ENGINE_WARN = 101.0 // ambar acima de 100
+    private const val ENGINE_CRIT = 111.0 // vermelho acima de 110
+    private const val CVT_WARN = 91.0 // ambar acima de 90
+    private const val CVT_CRIT = 106.0 // vermelho acima de 105
+    // Bateria (sem cor nos cartoes): limites iniciais, ajustaveis depois de alguns dias de uso
     private const val BAT_LOW_WARN = 13.0
     private const val BAT_LOW_CRIT = 12.0
     private const val BAT_HIGH_WARN = 14.8
