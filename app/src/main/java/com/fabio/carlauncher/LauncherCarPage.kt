@@ -39,6 +39,18 @@ internal fun cvtTempColor(c: Int): Int = when {
 }
 
 /**
+ * Cor da bateria, só com o motor ligado (rotação de 700 ou mais): verde de 13,0 a 14,8 V,
+ * âmbar até 13,0 V ou a partir de 14,8 V, vermelho em 12,0 V ou menos e em 15,2 V ou mais.
+ * Mesmos limites dos avisos (LauncherAdvisor). Motor desligado: null, sem julgamento (12,2 V parado é normal).
+ */
+internal fun batteryColor(volts: Float, rpm: Int): Int? = when {
+    rpm < 700 || volts <= 5f -> null
+    volts <= 12.0f || volts >= 15.2f -> Color.parseColor("#EF4444")
+    volts <= 13.0f || volts >= 14.8f -> Color.parseColor("#FBBF24")
+    else -> Color.parseColor("#4ADE80")
+}
+
+/**
  * Página "Carro": cartões ao vivo do OBD2 e atalhos do que é do carro.
  * Abre pelo atalho Carro do dock ou deslizando a Home para a esquerda.
  * Segurar um cartão: mover (trocar de lugar dentro do grupo), renomear ou restaurar.
@@ -482,6 +494,7 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
 
         val volts = d?.batteryVoltage ?: -1f
         tvBattery?.text = if (live && volts > 0f) String.format(Locale.US, "%.1f", volts) else "--"
+        tvBattery?.setTextColor((if (live && volts > 0f) batteryColor(volts, rpm) else null) ?: host.colText)
 
         val cnt = d?.cvtCounter ?: -1
         tvInfo?.text = if (moveFrom != null) {

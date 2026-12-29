@@ -35,6 +35,7 @@ class LauncherTelemetryUi(
     private var container: View? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val versionTag = "v" + LauncherErrorLog.version(host).substringBefore(" (")
+    private var baseTextColor: Int = Color.WHITE
 
     private var tvSpeedTitle: TextView? = null
     private var tvSpeedVal: TextView? = null
@@ -157,6 +158,7 @@ class LauncherTelemetryUi(
         val textColor = if (night) Color.parseColor("#E3E7ED") else Color.parseColor("#161B22")
         val mutedColor = if (night) Color.parseColor("#A9B1BC") else Color.parseColor("#556070")
         val accentColor = if (night) Color.parseColor("#A8C7FA") else Color.parseColor("#1A5FB4")
+        baseTextColor = textColor
 
         val panel = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
@@ -361,6 +363,7 @@ class LauncherTelemetryUi(
             }
             if (data.batteryVoltage > 0f) {
                 tvBatteryVal?.text = String.format(java.util.Locale.US, "%.1f", data.batteryVoltage)
+                tvBatteryVal?.setTextColor(batteryColor(data.batteryVoltage, data.rpm) ?: baseTextColor)
             }
 
             if (data.cvtFluidTempC >= 0) {
