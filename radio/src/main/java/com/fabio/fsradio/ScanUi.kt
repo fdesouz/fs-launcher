@@ -85,7 +85,7 @@ object ScanUi {
         val d = dialog(a).setTitle("Varrendo…").setMessage("Iniciando…").setCancelable(false)
             .setNegativeButton("Cancelar") { _, _ -> Scanner.cancel = true }.create()
         d.show()
-        val loc = lastLocation(a)
+        val loc = StationNames.location(a) ?: lastLocation(a)
         Thread {
             val all = ArrayList<Scanner.Found>()
             var error: String? = null

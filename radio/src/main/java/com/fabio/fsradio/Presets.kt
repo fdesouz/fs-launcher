@@ -22,7 +22,22 @@ object Presets {
         } catch (_: Exception) {
         }
         out.sortWith(compareBy({ it.band }, { it.kHz }))
+        fillNames(c, out)
         return out
+    }
+
+    /** Estacao salva sem nome recebe o nome da base da Anatel (frequencia e localizacao). Quem ja tem nome nao muda. */
+    private fun fillNames(c: Context, list: MutableList<Item>) {
+        if (list.none { it.name.isBlank() }) return
+        val loc = try { StationNames.location(c) } catch (_: Throwable) { null } ?: return
+        var changed = false
+        for (p in list) {
+            if (p.name.isNotBlank()) continue
+            val m = try { StationNames.find(c, p.band == RadioClient.BAND_AM, p.kHz, loc) } catch (_: Throwable) { null } ?: continue
+            p.name = m.st.entity
+            changed = true
+        }
+        if (changed) save(c, list)
     }
 
     fun save(c: Context, list: List<Item>) {

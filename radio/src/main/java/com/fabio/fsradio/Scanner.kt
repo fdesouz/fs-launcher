@@ -25,6 +25,10 @@ object Scanner {
         return if (a.isNotBlank()) a else (Rds.info?.ps ?: "")
     }
 
+    /**
+     * Comeca na menor frequencia e busca sempre para cima. Para quando a busca da a volta na banda
+     * (frequencia nova menor ou igual a ultima achada) ou cai numa frequencia ja achada.
+     */
     fun scan(target: Int, onProgress: (String) -> Unit): List<Found> {
         val name = RadioClient.BAND_NAMES.getOrElse(target) { "?" }
         onProgress(name + ": preparando…")
@@ -37,11 +41,12 @@ object Scanner {
         val found = LinkedHashMap<Int, String>()
         var stuck = 0
         var iter = 0
-        while (!cancel && iter < 400) {
+        while (!cancel && iter < 150) {
             iter++
             val before = RadioClient.state.freqKhz
             val beforePs = curPs()
-            RadioClient.seek(true)
+            // Passa o inverso da opcao de inverter a direcao, para a varredura sempre subir em frequencia.
+            RadioClient.seek(!RadioClient.seekInverted)
             // O aviso "buscando" do radio nao e confiavel: so conta a frequencia mudar e depois ficar parada.
             val moved = waitFor(9000) { it.freqKhz != before }
             if (cancel) break
@@ -75,6 +80,8 @@ object Scanner {
             val f = s.freqKhz
             stuck = 0
             if (found.containsKey(f)) break
+            // Deu a volta na banda: a busca sobe, entao uma frequencia menor ou igual a ultima achada e o comeco de novo.
+            if (found.isNotEmpty() && f <= found.keys.last()) break
             var ps = curPs()
             if (ps == beforePs) ps = ""
             found[f] = ps
