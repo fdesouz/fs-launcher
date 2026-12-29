@@ -53,6 +53,9 @@ class MainActivity : Activity() {
     private lateinit var scale: TunerScaleView
     private lateinit var controls: LinearLayout
     private lateinit var listBox: LinearLayout
+    private lateinit var mainBg: GradientDrawable
+    private lateinit var eq: EqualizerView
+    private var strokeOn: Boolean? = null
     private val segs = ArrayList<TextView>()
     private var presets = mutableListOf<Presets.Item>()
     private var last: RadioClient.State = RadioClient.state
@@ -78,6 +81,23 @@ class MainActivity : Activity() {
     private fun surface(fill: Int, radiusDp: Int, stroke: Int = 0): Drawable {
         val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(radiusDp).toFloat() }
         return RippleDrawable(ColorStateList.valueOf(p.ripple), shape(fill, radiusDp, stroke), mask)
+    }
+
+    /** Superficie com degrade da esquerda para a direita (estacao tocando na lista). */
+    private fun surfaceGrad(from: Int, to: Int, radiusDp: Int, stroke: Int): Drawable {
+        val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(radiusDp).toFloat() }
+        val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(from, to)).apply {
+            cornerRadius = dp(radiusDp).toFloat()
+            setStroke(dp(1), stroke)
+        }
+        return RippleDrawable(ColorStateList.valueOf(p.ripple), g, mask)
+    }
+
+    private fun bandColor(band: Int): Int = when (band) {
+        0 -> p.accent
+        1 -> p.green
+        2 -> p.amber
+        else -> p.danger
     }
 
     private fun label(text: String, sp: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
@@ -111,14 +131,15 @@ class MainActivity : Activity() {
         tvFreq.text = sp
     }
 
-    private fun ctrl(kind: Int, caption: String, action: () -> Unit): View = LinearLayout(this).apply {
+    /** Botao de controle. primary = fundo na cor de destaque (Buscar); senao, cartao discreto (passo). */
+    private fun ctrl(kind: Int, caption: String, primary: Boolean, action: () -> Unit): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-        background = surface(p.card, 22, p.border)
+        background = if (primary) surface(p.accent, 22) else surface(p.card, 22, p.border)
         isClickable = true
         setOnClickListener { action() }
-        addView(GlyphView(this@MainActivity, kind, p.text), LinearLayout.LayoutParams(dp(44), dp(44)))
-        addView(label(caption, 15f, p.muted), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
+        addView(GlyphView(this@MainActivity, kind, if (primary) p.onAccent else p.text), LinearLayout.LayoutParams(dp(44), dp(44)))
+        addView(label(caption, 15f, if (primary) p.onAccent else p.muted), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -172,15 +193,23 @@ class MainActivity : Activity() {
         }
         left.addView(segWrap, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
-        // cartao principal: frequencia, nome, texto, selos e regua
+        // cartao principal: frequencia, nome, texto, selos e regua (degrade tingido na cor de destaque)
+        mainBg = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Theme.mix(p.card, p.accent, 0.22f), p.card, Theme.mix(p.card, p.accent, 0.08f))
+        ).apply {
+            cornerRadius = dp(26).toFloat()
+            if (p.border != Color.TRANSPARENT) setStroke(dp(1), p.border)
+        }
         val main = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = shape(p.card, 26, p.border)
+            background = mainBg
             setPadding(dp(16), dp(8), dp(16), dp(10))
         }
         tvFreq = TextView(this).apply {
-            setTextColor(p.text)
-            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            setTextColor(p.accent)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setShadowLayer(dp(16).toFloat(), 0f, 0f, tint(p.accent, if (p.night) 150 else 70))
             gravity = Gravity.CENTER
             maxLines = 1
             includeFontPadding = false
@@ -198,7 +227,12 @@ class MainActivity : Activity() {
             isClickable = true
             setOnLongClickListener { saveOrManage(); true }
         }
-        main.addView(tvName, LinearLayout.LayoutParams(-1, -2))
+        eq = EqualizerView(this, p.accent)
+        val nameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        nameRow.addView(eq, LinearLayout.LayoutParams(dp(30), dp(26)).apply { rightMargin = dp(12) })
+        nameRow.addView(tvName, LinearLayout.LayoutParams(0, -2, 1f))
+        nameRow.addView(View(this), LinearLayout.LayoutParams(dp(42), dp(26)))
+        main.addView(nameRow, LinearLayout.LayoutParams(-1, -2))
 
         tvRt = label("", 18f, p.muted).apply {
             gravity = Gravity.CENTER
@@ -224,14 +258,14 @@ class MainActivity : Activity() {
         left.addView(main, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(10) })
 
         controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun add(kind: Int, caption: String, action: () -> Unit) = controls.addView(
-            ctrl(kind, caption, action),
+        fun add(kind: Int, caption: String, primary: Boolean, action: () -> Unit) = controls.addView(
+            ctrl(kind, caption, primary, action),
             LinearLayout.LayoutParams(0, dp(96), 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
         )
-        add(GlyphView.SEEK_PREV, "Buscar") { RadioClient.seek(false) }
-        add(GlyphView.STEP_PREV, "− 0,1") { RadioClient.step(false) }
-        add(GlyphView.STEP_NEXT, "+ 0,1") { RadioClient.step(true) }
-        add(GlyphView.SEEK_NEXT, "Buscar") { RadioClient.seek(true) }
+        add(GlyphView.SEEK_PREV, "Buscar", true) { RadioClient.seek(false) }
+        add(GlyphView.STEP_PREV, "− 0,1", false) { RadioClient.step(false) }
+        add(GlyphView.STEP_NEXT, "+ 0,1", false) { RadioClient.step(true) }
+        add(GlyphView.SEEK_NEXT, "Buscar", true) { RadioClient.seek(true) }
         left.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         root.addView(left, LinearLayout.LayoutParams(0, -1, 3f))
 
@@ -357,6 +391,13 @@ class MainActivity : Activity() {
         }
         tvStatus.setTextColor(if (!s.connected) p.danger else p.muted)
 
+        // Borda iluminada do cartao principal quando ha conexao com o radio.
+        if (strokeOn != s.connected) {
+            strokeOn = s.connected
+            if (s.connected) mainBg.setStroke(dp(2), tint(p.accent, 170))
+            else mainBg.setStroke(dp(1), p.border)
+        }
+
         if (!scale.isDragging) setFreqText(s.band, if (s.connected || s.freqKhz > 0) s.freqKhz else 0)
         tvFreq.alpha = if (s.connected) 1f else 0.45f
 
@@ -389,6 +430,7 @@ class MainActivity : Activity() {
         val now = SystemClock.elapsedRealtime()
         if (s.freqKhz != lastFreqSeen) { lastFreqSeen = s.freqKhz; lastChangeAt = now }
         badgeSeek.visibility = if (s.seeking && now - lastChangeAt < 2500) View.VISIBLE else View.INVISIBLE
+        eq.playing = s.connected && badgeSeek.visibility != View.VISIBLE
 
         for ((i, seg) in segs.withIndex()) {
             val sel = s.connected && i == s.band
@@ -422,11 +464,12 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(68)
                 setPadding(dp(16), dp(10), dp(16), dp(10))
-                background = surface(if (sel) p.iconBg else p.card, 20, if (sel) p.accent else p.border)
+                background = if (sel) surfaceGrad(tint(p.accent, 110), p.iconBg, 20, p.accent) else surface(p.card, 20, p.border)
                 isClickable = true
                 setOnClickListener { RadioClient.tuneStation(pr.band, pr.kHz) }
                 setOnLongClickListener { showPresetMenu(pr); true }
             }
+            if (sel) row.addView(View(this).apply { background = shape(p.accent, 3) }, LinearLayout.LayoutParams(dp(5), dp(36)).apply { rightMargin = dp(10) })
             row.addView(GlyphView(this, GlyphView.STAR, if (sel) p.amber else p.divider), LinearLayout.LayoutParams(dp(24), dp(24)))
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val title = if (pr.name.isBlank()) fmtFull(pr.band, pr.kHz) else pr.name
@@ -435,7 +478,11 @@ class MainActivity : Activity() {
             })
             if (pr.name.isNotBlank()) col.addView(label(fmtFull(pr.band, pr.kHz), 15f, p.muted))
             row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
-            row.addView(label(bandName(pr.band), 14f, p.muted))
+            val bc = bandColor(pr.band)
+            row.addView(label(bandName(pr.band), 13f, bc, true).apply {
+                background = shape(tint(bc, 38), 10)
+                setPadding(dp(10), dp(3), dp(10), dp(3))
+            })
             listBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(5), 0, dp(5)) })
         }
     }
@@ -537,7 +584,8 @@ class MainActivity : Activity() {
             "Diagnóstico do RDS",
             "Exportar estações salvas",
             "Importar estações salvas",
-            "Tema: " + Theme.label(this)
+            "Tema: " + Theme.label(this),
+            "Cor de destaque: " + Theme.accentLabel(this)
         )
         dialog().setTitle("FS Rádio")
             .setItems(items) { _, i ->
@@ -553,6 +601,7 @@ class MainActivity : Activity() {
                     8 -> exportPresets()
                     9 -> importPresets()
                     10 -> Theme.showChooser(this) { recreate() }
+                    11 -> Theme.showAccentChooser(this) { recreate() }
                 }
             }.setNegativeButton("Fechar", null).show()
     }

@@ -21,6 +21,7 @@ import kotlin.math.tan
 /**
  * Tema claro e escuro do FS Radio, com as mesmas cores do launcher. Modo: auto, day ou night.
  * O modo e unico: vem do arquivo de preferencias do launcher (mesmo APK), entao trocar o tema em um muda o outro.
+ * A cor de destaque (azul do launcher por padrao) pode ser trocada so no radio.
  */
 object Theme {
     class Pal(
@@ -53,6 +54,8 @@ object Theme {
     @Volatile var current: Pal = NIGHT
         private set
 
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("fsradio", Context.MODE_PRIVATE)
+
     /** Preferencias do launcher: guardam o modo do tema e o nascer e o por do sol do dia. */
     private fun launcherPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
@@ -64,6 +67,38 @@ object Theme {
         "day" -> "Claro"
         "night" -> "Escuro"
         else -> "Automático"
+    }
+
+    // ------------------------------------------------------------------ cor de destaque
+
+    private val ACCENT_NAMES = arrayOf("Azul", "Verde", "Laranja", "Vermelho", "Roxo")
+    private val ACCENT_NIGHT = arrayOf(null, "#81C995", "#FFB74D", "#F28B82", "#D0BCFF")
+    private val ACCENT_DAY = arrayOf(null, "#1E7B34", "#C25E00", "#B3261E", "#6750A4")
+
+    fun accentIndex(ctx: Context): Int = prefs(ctx).getInt("ui_accent", 0).coerceIn(0, ACCENT_NAMES.size - 1)
+
+    fun accentLabel(ctx: Context): String = ACCENT_NAMES[accentIndex(ctx)]
+
+    fun setAccent(ctx: Context, index: Int) { prefs(ctx).edit().putInt("ui_accent", index).apply() }
+
+    /** Mistura a com b: t = 0 fica em a, t = 1 fica em b. */
+    fun mix(a: Int, b: Int, t: Float): Int = Color.argb(
+        (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t).roundToInt(),
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * t).roundToInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * t).roundToInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).roundToInt()
+    )
+
+    private fun withAccent(base: Pal, index: Int): Pal {
+        val hex = (if (base.night) ACCENT_NIGHT else ACCENT_DAY)[index] ?: return base
+        val a = c(hex)
+        return Pal(
+            base.night, base.bg, base.card, base.press, base.border,
+            a, if (base.night) c("#0B1220") else Color.WHITE, base.text, base.muted,
+            mix(base.card, a, 0.22f), base.divider,
+            Color.argb(if (base.night) 45 else 40, Color.red(a), Color.green(a), Color.blue(a)),
+            base.green, base.amber, base.danger, base.tick, base.tickMajor
+        )
     }
 
     private fun norm(x: Int) = ((x % 1440) + 1440) % 1440
@@ -112,7 +147,8 @@ object Theme {
 
     /** Escolhe a paleta do momento; chamar no onCreate de cada tela, antes de montar as views. */
     fun init(ctx: Context): Pal {
-        current = if (computeNight(ctx)) NIGHT else DAY
+        val base = if (computeNight(ctx)) NIGHT else DAY
+        current = withAccent(base, accentIndex(ctx))
         return current
     }
 
@@ -176,6 +212,17 @@ object Theme {
             .setSingleChoiceItems(names, cur) { d, which ->
                 d.dismiss()
                 setMode(host, modes[which])
+                onChanged()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    fun showAccentChooser(host: Activity, onChanged: () -> Unit) {
+        builder(host).setTitle("Cor de destaque")
+            .setSingleChoiceItems(ACCENT_NAMES, accentIndex(host)) { d, which ->
+                d.dismiss()
+                setAccent(host, which)
                 onChanged()
             }
             .setNegativeButton("Cancelar", null)

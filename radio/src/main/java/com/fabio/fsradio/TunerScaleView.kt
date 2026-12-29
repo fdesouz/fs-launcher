@@ -10,11 +10,13 @@ import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * Regua de sintonia: escala da banda com marcas das estacoes salvas e uma agulha na frequencia atual.
  * Arrastar a agulha escolhe a frequencia; ao soltar, ela e sintonizada. As cores vem do tema.
+ * As marcas perto da agulha acendem na cor de destaque.
  */
 class TunerScaleView(context: Context) : View(context) {
     var band = 0
@@ -30,7 +32,7 @@ class TunerScaleView(context: Context) : View(context) {
     private val sd = resources.displayMetrics.scaledDensity
     private val pal = Theme.current
     private val accent = pal.accent
-    private val glow = Color.argb(70, Color.red(pal.accent), Color.green(pal.accent), Color.blue(pal.accent))
+    private val glow = Color.argb(120, Color.red(pal.accent), Color.green(pal.accent), Color.blue(pal.accent))
     private val tick = pal.tick
     private val tickMajor = pal.tickMajor
     private val label = pal.muted
@@ -83,6 +85,9 @@ class TunerScaleView(context: Context) : View(context) {
         val top = h * 0.34f
         val am = band == RadioClient.BAND_AM
 
+        val atNow = if (shown < 0f) target.toFloat() else shown
+        val nxNow = if (atNow > 0f) xOf(atNow.coerceIn(min.toFloat(), max.toFloat())) else -1f
+
         val pxPerStep = usable * step / span
         val minor = pxPerStep >= 2.2f * d
         text.textSize = 12.5f * sd
@@ -93,9 +98,10 @@ class TunerScaleView(context: Context) : View(context) {
             val mid = if (am) f % 50 == 0 else f % 500 == 0
             if (major || mid || minor) {
                 val len = if (major) 24f * d else if (mid) 16f * d else 9f * d
-                paint.color = if (major) tickMajor else tick
-                paint.strokeWidth = (if (major) 2f else 1.3f) * d
                 val x = xOf(f.toFloat())
+                val near = nxNow >= 0f && abs(x - nxNow) < 26f * d
+                paint.color = if (near) accent else if (major) tickMajor else tick
+                paint.strokeWidth = (if (major) 2f else 1.3f) * d
                 c.drawLine(x, top, x, top + len, paint)
                 val labelHere = if (am) f % 200 == 0 else f % 2000 == 0
                 if (labelHere) c.drawText(if (am) f.toString() else (f / 1000).toString(), x, top + 24f * d + 17f * d, text)
@@ -107,7 +113,7 @@ class TunerScaleView(context: Context) : View(context) {
         paint.color = markColor
         for (m in marks) {
             if (m < min || m > max) continue
-            c.drawCircle(xOf(m.toFloat()), top - 9f * d, 3.2f * d, paint)
+            c.drawCircle(xOf(m.toFloat()), top - 9f * d, 3.6f * d, paint)
         }
 
         val at = if (shown < 0f) target.toFloat() else shown
@@ -115,7 +121,7 @@ class TunerScaleView(context: Context) : View(context) {
             val nx = xOf(at.coerceIn(min.toFloat(), max.toFloat()))
             paint.style = Paint.Style.STROKE
             paint.color = glow
-            paint.strokeWidth = 9f * d
+            paint.strokeWidth = 13f * d
             c.drawLine(nx, top - 4f * d, nx, h - 2f * d, paint)
             paint.color = accent
             paint.strokeWidth = 2.6f * d
