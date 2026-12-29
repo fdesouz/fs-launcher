@@ -30,6 +30,8 @@ class TunerScaleView(context: Context) : View(context) {
 
     private val d = resources.displayMetrics.density
     private val sd = resources.displayMetrics.scaledDensity
+    /** Fator de tamanho das marcas, numeros e agulha. */
+    private val k = 1.4f
     private val pal = Theme.current
     private val accent = pal.accent
     private val glow = Color.argb(120, Color.red(pal.accent), Color.green(pal.accent), Color.blue(pal.accent))
@@ -90,21 +92,21 @@ class TunerScaleView(context: Context) : View(context) {
 
         val pxPerStep = usable * step / span
         val minor = pxPerStep >= 2.2f * d
-        text.textSize = 12.5f * sd
+        text.textSize = 12.5f * sd * 1.25f
         text.color = label
         var f = min
         while (f <= max) {
             val major = if (am) f % 100 == 0 else f % 1000 == 0
             val mid = if (am) f % 50 == 0 else f % 500 == 0
             if (major || mid || minor) {
-                val len = if (major) 24f * d else if (mid) 16f * d else 9f * d
+                val len = (if (major) 24f * d else if (mid) 16f * d else 9f * d) * k
                 val x = xOf(f.toFloat())
-                val near = nxNow >= 0f && abs(x - nxNow) < 26f * d
+                val near = nxNow >= 0f && abs(x - nxNow) < 26f * d * k
                 paint.color = if (near) accent else if (major) tickMajor else tick
-                paint.strokeWidth = (if (major) 2f else 1.3f) * d
+                paint.strokeWidth = (if (major) 2f else 1.3f) * d * 1.2f
                 c.drawLine(x, top, x, top + len, paint)
                 val labelHere = if (am) f % 200 == 0 else f % 2000 == 0
-                if (labelHere) c.drawText(if (am) f.toString() else (f / 1000).toString(), x, top + 24f * d + 17f * d, text)
+                if (labelHere) c.drawText(if (am) f.toString() else (f / 1000).toString(), x, top + 24f * d * k + 16f * d * k, text)
             }
             f += step
         }
@@ -113,7 +115,7 @@ class TunerScaleView(context: Context) : View(context) {
         paint.color = markColor
         for (m in marks) {
             if (m < min || m > max) continue
-            c.drawCircle(xOf(m.toFloat()), top - 9f * d, 3.6f * d, paint)
+            c.drawCircle(xOf(m.toFloat()), top - 9f * d * k, 3.6f * d * k, paint)
         }
 
         val at = if (shown < 0f) target.toFloat() else shown
@@ -121,16 +123,16 @@ class TunerScaleView(context: Context) : View(context) {
             val nx = xOf(at.coerceIn(min.toFloat(), max.toFloat()))
             paint.style = Paint.Style.STROKE
             paint.color = glow
-            paint.strokeWidth = 13f * d
-            c.drawLine(nx, top - 4f * d, nx, h - 2f * d, paint)
+            paint.strokeWidth = 13f * d * 1.2f
+            c.drawLine(nx, top - 4f * d * k, nx, h - 2f * d, paint)
             paint.color = accent
-            paint.strokeWidth = 2.6f * d
-            c.drawLine(nx, top - 4f * d, nx, h - 2f * d, paint)
+            paint.strokeWidth = 2.6f * d * 1.2f
+            c.drawLine(nx, top - 4f * d * k, nx, h - 2f * d, paint)
             paint.style = Paint.Style.FILL
             tri.reset()
-            tri.moveTo(nx - 7f * d, top - 18f * d)
-            tri.lineTo(nx + 7f * d, top - 18f * d)
-            tri.lineTo(nx, top - 5f * d)
+            tri.moveTo(nx - 7f * d * k, top - 18f * d * k)
+            tri.lineTo(nx + 7f * d * k, top - 18f * d * k)
+            tri.lineTo(nx, top - 5f * d * k)
             tri.close()
             c.drawPath(tri, paint)
             paint.style = Paint.Style.STROKE

@@ -212,7 +212,7 @@ class MainActivity : Activity() {
         }
         left.addView(segWrap, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
-        // cartao principal: frequencia, nome, texto, selos e regua (degrade tingido na cor de destaque)
+        // cartao principal: nome, frequencia, texto, selos e regua (degrade tingido na cor de destaque)
         mainBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Theme.mix(p.card, p.accent, 0.22f), p.card, Theme.mix(p.card, p.accent, 0.08f))
@@ -237,7 +237,6 @@ class MainActivity : Activity() {
             setOnLongClickListener { if (online) favoriteCurrent() else saveOrManage(); true }
             setAutoSizeTextTypeUniformWithConfiguration(44, 150, 2, TypedValue.COMPLEX_UNIT_SP)
         }
-        main.addView(tvFreq, LinearLayout.LayoutParams(-1, 0, 1f))
 
         tvName = label("", 27f, p.accent, true).apply {
             gravity = Gravity.CENTER
@@ -251,7 +250,9 @@ class MainActivity : Activity() {
         nameRow.addView(eq, LinearLayout.LayoutParams(dp(30), dp(26)).apply { rightMargin = dp(12) })
         nameRow.addView(tvName, LinearLayout.LayoutParams(0, -2, 1f))
         nameRow.addView(View(this), LinearLayout.LayoutParams(dp(42), dp(26)))
-        main.addView(nameRow, LinearLayout.LayoutParams(-1, -2))
+        // o nome da estacao fica no topo do cartao, logo acima da frequencia
+        main.addView(nameRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        main.addView(tvFreq, LinearLayout.LayoutParams(-1, 0, 1f))
 
         tvRt = label("", 18f, p.muted).apply {
             gravity = Gravity.CENTER
@@ -273,7 +274,7 @@ class MainActivity : Activity() {
             onPreview = { f -> setFreqText(last.band, f) }
             onCommit = { f -> RadioClient.tune(f) }
         }
-        main.addView(scale, LinearLayout.LayoutParams(-1, dp(80)).apply { topMargin = dp(6) })
+        main.addView(scale, LinearLayout.LayoutParams(-1, dp(120)).apply { topMargin = dp(6) })
         left.addView(main, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(10) })
 
         controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -286,7 +287,7 @@ class MainActivity : Activity() {
         add(GlyphView.STEP_NEXT, "+ 0,1", false) { RadioClient.step(true) }
         add(GlyphView.SEEK_NEXT, "Buscar", true) { if (online) onlineStep(1) else RadioClient.seek(true) }
         left.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        root.addView(left, LinearLayout.LayoutParams(0, -1, 3f))
+        root.addView(left, LinearLayout.LayoutParams(0, -1, 5f))
 
         // ---------------------------------------------------------- estacoes salvas
         val right = LinearLayout(this).apply {
@@ -297,7 +298,7 @@ class MainActivity : Activity() {
         rHeader.addView(label("Estações", 21f, p.text, true), LinearLayout.LayoutParams(0, -2, 1f))
         scanBtn = label("Varrer", 17f, p.accent, true).apply {
             gravity = Gravity.CENTER
-            background = surface(p.card, 26, p.border)
+            background = surface(Theme.mix(p.card, p.accent, 0.2f), 26, p.border)
             setPadding(dp(18), 0, dp(18), 0)
             isClickable = true
             setOnClickListener {
@@ -564,9 +565,14 @@ class MainActivity : Activity() {
         }
 
         val rdsPs = rds?.ps?.takeIf { it.isNotBlank() } ?: s.ps
-        tvName.text = if (s.connected) {
+        val nm = if (s.connected) {
             currentPreset()?.name?.takeIf { it.isNotBlank() } ?: rdsPs.takeIf { it.isNotBlank() } ?: (ann?.st?.entity ?: "")
         } else ""
+        // Sem nome: dois tracinhos pequenos em cinza no lugar do nome.
+        val noName = s.connected && nm.isBlank()
+        tvName.text = if (noName) "– –" else nm
+        tvName.setTextColor(if (noName) p.muted else p.accent)
+        eq.visibility = if (nm.isBlank()) View.INVISIBLE else View.VISIBLE
         val rt = rds?.rt ?: ""
         tvRt.text = if (!s.connected) "" else if (rt.isNotBlank()) rt else if (ann != null) {
             val d = if (ann.distKm < 10) String.format(Locale("pt", "BR"), "%.1f km", ann.distKm) else String.format(Locale("pt", "BR"), "%.0f km", ann.distKm)
@@ -627,8 +633,10 @@ class MainActivity : Activity() {
 
         tvFreq.text = st?.name ?: "On-line"
         tvFreq.alpha = if (st == null || status == OnlinePlayer.Status.IDLE) 0.6f else 1f
+        tvName.setTextColor(p.accent)
         tvName.text = if (st == null) "" else listOf(st.country, st.codec, if (st.bitrate > 0) st.bitrate.toString() + " kbps" else "")
             .filter { it.isNotBlank() }.joinToString(" · ")
+        eq.visibility = if (tvName.text.isNullOrBlank()) View.INVISIBLE else View.VISIBLE
         tvRt.text = when {
             st == null -> "Toque em Buscar e escolha uma rádio"
             status == OnlinePlayer.Status.IDLE -> "Toque no nome para tocar de novo"
@@ -675,10 +683,16 @@ class MainActivity : Activity() {
             if (sel) row.addView(View(this).apply { background = shape(p.accent, 3) }, LinearLayout.LayoutParams(dp(5), dp(36)).apply { rightMargin = dp(10) })
             row.addView(GlyphView(this, GlyphView.STAR, if (sel) p.amber else p.divider), LinearLayout.LayoutParams(dp(24), dp(24)))
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val title = if (pr.name.isBlank()) fmtFull(pr.band, pr.kHz) else pr.name
-            col.addView(label(title, 20f, if (sel) p.accent else p.text, true).apply {
+            val titleView = label(if (pr.name.isBlank()) fmtFull(pr.band, pr.kHz) else pr.name, 20f, if (sel) p.accent else p.text, true).apply {
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-            })
+            }
+            if (pr.name.isBlank()) {
+                // Sem nome: dois tracinhos pequenos na frente da frequencia.
+                val sp = SpannableString("– –  " + fmtFull(pr.band, pr.kHz))
+                sp.setSpan(RelativeSizeSpan(0.7f), 0, 3, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                titleView.text = sp
+            }
+            col.addView(titleView)
             if (pr.name.isNotBlank()) col.addView(label(fmtFull(pr.band, pr.kHz), 15f, p.muted))
             row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
             val bc = if (isAm(pr.band)) p.amber else p.accent
