@@ -57,3 +57,8 @@ kotlin {
         jvmTarget.set(JvmTarget.JVM_17)
     }
 }
+
+dependencies {
+    // FS Radio como biblioteca: o app inclui as telas e o segundo icone do rotulo FS Radio.
+    implementation(project(":radio"))
+}

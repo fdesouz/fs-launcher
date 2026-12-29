@@ -9,17 +9,18 @@
         <package android:name="com.hcn.autoradio" />
     </queries>
 
-    <application
-        android:allowBackup="false"
-        android:label="@string/app_name"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher"
-        android:hardwareAccelerated="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+    <application>
 
+        <!-- Segundo icone do app: abre o FS Radio em tarefa propria (aparece separado nos recentes). -->
         <activity
-            android:name=".MainActivity"
+            android:name="com.fabio.fsradio.MainActivity"
             android:exported="true"
+            android:label="@string/radio_app_name"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:hardwareAccelerated="true"
+            android:taskAffinity="com.fabio.fsradio"
             android:launchMode="singleTask"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|density|uiMode">
@@ -35,8 +36,12 @@
         </activity>
 
         <activity
-            android:name=".NearbyActivity"
+            android:name="com.fabio.fsradio.NearbyActivity"
             android:exported="false"
+            android:label="@string/radio_app_name"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:hardwareAccelerated="true"
+            android:taskAffinity="com.fabio.fsradio"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|density|uiMode" />
     </application>
