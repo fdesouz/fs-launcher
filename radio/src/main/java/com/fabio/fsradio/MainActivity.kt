@@ -25,6 +25,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -54,7 +55,7 @@ class MainActivity : Activity() {
     private lateinit var controls: LinearLayout
     private lateinit var listBox: LinearLayout
     private lateinit var mainBg: GradientDrawable
-    private lateinit var eq: EqualizerView
+    private lateinit var eq: EqualizerWave
     private lateinit var scanBtn: TextView
     private lateinit var saveLabel: TextView
     private var strokeOn: Boolean? = null
@@ -212,7 +213,7 @@ class MainActivity : Activity() {
         }
         left.addView(segWrap, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
-        // cartao principal: nome, frequencia, texto, selos e regua (degrade tingido na cor de destaque)
+        // cartao principal: nome, frequencia sobre o equalizador, texto, selos e regua (degrade tingido na cor de destaque)
         mainBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Theme.mix(p.card, p.accent, 0.22f), p.card, Theme.mix(p.card, p.accent, 0.08f))
@@ -245,14 +246,15 @@ class MainActivity : Activity() {
             isClickable = true
             setOnLongClickListener { if (online) favoriteCurrent() else saveOrManage(); true }
         }
-        eq = EqualizerView(this, p.accent)
-        val nameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        nameRow.addView(eq, LinearLayout.LayoutParams(dp(30), dp(26)).apply { rightMargin = dp(12) })
-        nameRow.addView(tvName, LinearLayout.LayoutParams(0, -2, 1f))
-        nameRow.addView(View(this), LinearLayout.LayoutParams(dp(42), dp(26)))
         // o nome da estacao fica no topo do cartao, logo acima da frequencia
-        main.addView(nameRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-        main.addView(tvFreq, LinearLayout.LayoutParams(-1, 0, 1f))
+        main.addView(tvName, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+
+        // equalizador largo atras da frequencia: azul de destaque para verde-azulado, com pouca opacidade
+        eq = EqualizerWave(this, p.accent, Theme.mix(p.accent, p.green, 0.65f), if (p.night) 95 else 80)
+        val freqBox = FrameLayout(this)
+        freqBox.addView(eq, FrameLayout.LayoutParams(-1, -1))
+        freqBox.addView(tvFreq, FrameLayout.LayoutParams(-1, -1))
+        main.addView(freqBox, LinearLayout.LayoutParams(-1, 0, 1f))
 
         tvRt = label("", 18f, p.muted).apply {
             gravity = Gravity.CENTER
@@ -572,7 +574,6 @@ class MainActivity : Activity() {
         val noName = s.connected && nm.isBlank()
         tvName.text = if (noName) "– –" else nm
         tvName.setTextColor(if (noName) p.muted else p.accent)
-        eq.visibility = if (nm.isBlank()) View.INVISIBLE else View.VISIBLE
         val rt = rds?.rt ?: ""
         tvRt.text = if (!s.connected) "" else if (rt.isNotBlank()) rt else if (ann != null) {
             val d = if (ann.distKm < 10) String.format(Locale("pt", "BR"), "%.1f km", ann.distKm) else String.format(Locale("pt", "BR"), "%.0f km", ann.distKm)
@@ -636,7 +637,6 @@ class MainActivity : Activity() {
         tvName.setTextColor(p.accent)
         tvName.text = if (st == null) "" else listOf(st.country, st.codec, if (st.bitrate > 0) st.bitrate.toString() + " kbps" else "")
             .filter { it.isNotBlank() }.joinToString(" · ")
-        eq.visibility = if (tvName.text.isNullOrBlank()) View.INVISIBLE else View.VISIBLE
         tvRt.text = when {
             st == null -> "Toque em Buscar e escolha uma rádio"
             status == OnlinePlayer.Status.IDLE -> "Toque no nome para tocar de novo"
