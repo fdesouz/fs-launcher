@@ -355,6 +355,7 @@ class MainActivity : Activity() {
         OnlinePlayer.addListener(onlineListener)
         RadioClient.addListener(listener)
         Rds.start { runOnUiThread { render() } }
+        TunerFlags.apply(this)
     }
 
     override fun onStop() {
@@ -847,7 +848,7 @@ class MainActivity : Activity() {
             "Tema: " + Theme.label(this),
             "Cor de destaque: " + Theme.accentLabel(this),
             "Rádios on-line: " + (if (OnlineStations.world(this)) "no mundo todo" else "só no Brasil") + " (tocar para trocar)"
-        )
+        ) + TunerFlags.all.map { TunerFlags.label(this, it) }
         dialog().setTitle("FS Rádio")
             .setItems(items) { _, i ->
                 when (i) {
@@ -864,6 +865,11 @@ class MainActivity : Activity() {
                     10 -> Theme.showChooser(this) { recreate() }
                     11 -> Theme.showAccentChooser(this) { recreate() }
                     12 -> OnlineStations.setWorld(this, !OnlineStations.world(this))
+                    else -> {
+                        val f = TunerFlags.all[i - 13]
+                        val on = TunerFlags.toggle(this, f)
+                        Toast.makeText(this, f.title + (if (on) " ligado" else " desligado"), Toast.LENGTH_SHORT).show()
+                    }
                 }
             }.setNegativeButton("Fechar", null).show()
     }

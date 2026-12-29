@@ -10,6 +10,8 @@ import android.os.Parcel
  *
  * A resposta traz 5 textos em ordem nao confirmada; por isso cada um e classificado pelo conteudo:
  * tipo de programa (lista do RDS), texto de radio (o mais longo), nome da estacao (curto, com letra ou ponto).
+ *
+ * Tambem envia comandos de ligar/desligar ao mesmo servico (ver TunerFlags).
  */
 object Rds {
     class Info(val ps: String, val rt: String, val pty: String, val state: String, val stereo: Boolean, val raw: String)
@@ -18,6 +20,7 @@ object Rds {
         private set
     @Volatile var error: String = ""
         private set
+    @Volatile private var lastSend: String = ""
 
     private const val DESC = "android.radio.IRadioPlayer"
     private const val T_GET_INFO = 12
@@ -74,6 +77,37 @@ object Rds {
             if (desc(b) == DESC) return b
         }
         return null
+    }
+
+    /** Envia um comando de ligar/desligar (um boolean) ao tuner, em segundo plano. */
+    fun send(code: Int, on: Boolean) {
+        Thread {
+            try {
+                var b = binder
+                if (b == null || !b.isBinderAlive) {
+                    b = findBinder()
+                    binder = b
+                }
+                if (b == null) {
+                    lastSend = "comando " + code + ": serviço não encontrado"
+                    return@Thread
+                }
+                val d = Parcel.obtain()
+                val r = Parcel.obtain()
+                try {
+                    d.writeInterfaceToken(DESC)
+                    d.writeInt(if (on) 1 else 0)
+                    b.transact(code, d, r, 0)
+                    r.readException()
+                    lastSend = "comando " + code + " = " + (if (on) "ligado" else "desligado") + ": enviado"
+                } finally {
+                    d.recycle()
+                    r.recycle()
+                }
+            } catch (e: Throwable) {
+                lastSend = "comando " + code + ": " + e.javaClass.simpleName + " " + (e.message ?: "")
+            }
+        }.also { it.isDaemon = true; it.start() }
     }
 
     private fun isPty(s: String) = s.trim().trimEnd('.').lowercase() in PTY_NAMES
@@ -148,8 +182,9 @@ object Rds {
 
     fun diag(): String {
         val i = info
-        return if (i != null)
+        val base = if (i != null)
             "RDS lido. nome='" + i.ps + "' texto='" + i.rt + "' estado='" + i.state + "' tipo='" + i.pty + "'\n" + i.raw
         else "RDS indisponível: " + (if (error.isEmpty()) "aguardando leitura" else error)
+        return base + (if (lastSend.isEmpty()) "" else "\nÚltimo comando: " + lastSend)
     }
 }
