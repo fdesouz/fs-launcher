@@ -58,6 +58,8 @@ class MainActivity : Activity() {
     private lateinit var eq: EqualizerWave
     private lateinit var scanBtn: TextView
     private lateinit var saveLabel: TextView
+    private lateinit var flagRow: LinearLayout
+    private val flagViews = ArrayList<TextView>()
     private var strokeOn: Boolean? = null
     private val segs = ArrayList<TextView>()
     private var presets = mutableListOf<Presets.Item>()
@@ -148,6 +150,15 @@ class MainActivity : Activity() {
         ((controls.getChildAt(index) as LinearLayout).getChildAt(1) as TextView).text = text
     }
 
+    /** Pinta os botoes AF, TA e EON: ligado em destaque, desligado discreto. */
+    private fun paintFlags() {
+        for ((i, v) in flagViews.withIndex()) {
+            val on = TunerFlags.get(this, TunerFlags.all[i])
+            v.background = if (on) surface(p.accent, 22) else surface(p.card, 22, p.border)
+            v.setTextColor(if (on) p.onAccent else p.muted)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         p = Theme.init(this)
@@ -213,7 +224,7 @@ class MainActivity : Activity() {
         }
         left.addView(segWrap, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
-        // cartao principal: nome, frequencia sobre o equalizador, texto, selos e regua (degrade tingido na cor de destaque)
+        // cartao principal: nome, frequencia sobre o equalizador, texto, selos, AF/TA/EON e regua (degrade tingido na cor de destaque)
         mainBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Theme.mix(p.card, p.accent, 0.22f), p.card, Theme.mix(p.card, p.accent, 0.08f))
@@ -271,6 +282,29 @@ class MainActivity : Activity() {
         badges.addView(badgePty, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(4), 0, dp(4), 0) })
         badges.addView(badgeSeek, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(4), 0, dp(4), 0) })
         main.addView(badges, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        // botoes AF, TA e EON (so no FM)
+        flagRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val flagNames = arrayOf("AF", "TA", "EON")
+        for (i in 0..2) {
+            val f = TunerFlags.all[i]
+            val chip = TextView(this).apply {
+                text = flagNames[i]
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(22), 0, dp(22), 0)
+                isClickable = true
+                setOnClickListener {
+                    val on = TunerFlags.toggle(this@MainActivity, f)
+                    paintFlags()
+                    Toast.makeText(this@MainActivity, f.title + (if (on) " ligado" else " desligado"), Toast.LENGTH_SHORT).show()
+                }
+            }
+            flagViews.add(chip)
+            flagRow.addView(chip, LinearLayout.LayoutParams(-2, dp(44)).apply { setMargins(dp(5), 0, dp(5), 0) })
+        }
+        main.addView(flagRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
         scale = TunerScaleView(this).apply {
             onPreview = { f -> setFreqText(last.band, f) }
@@ -331,6 +365,7 @@ class MainActivity : Activity() {
         root.addView(right, LinearLayout.LayoutParams(0, -1, 2f))
 
         setContentView(root)
+        paintFlags()
 
         online = OnlinePlayer.tab
         if (online) {
@@ -552,6 +587,9 @@ class MainActivity : Activity() {
             else mainBg.setStroke(dp(1), p.border)
         }
 
+        // AF, TA e EON so existem no FM.
+        flagRow.visibility = if (isAm(s.band)) View.GONE else View.VISIBLE
+
         if (!scale.isDragging) setFreqText(s.band, if (s.connected || s.freqKhz > 0) s.freqKhz else 0)
         tvFreq.alpha = if (s.connected) 1f else 0.45f
 
@@ -633,6 +671,7 @@ class MainActivity : Activity() {
             else mainBg.setStroke(dp(1), p.border)
         }
 
+        flagRow.visibility = View.GONE
         tvFreq.text = st?.name ?: "On-line"
         tvFreq.alpha = if (st == null || status == OnlinePlayer.Status.IDLE) 0.6f else 1f
         tvName.setTextColor(p.accent)
@@ -868,6 +907,7 @@ class MainActivity : Activity() {
                     else -> {
                         val f = TunerFlags.all[i - 13]
                         val on = TunerFlags.toggle(this, f)
+                        paintFlags()
                         Toast.makeText(this, f.title + (if (on) " ligado" else " desligado"), Toast.LENGTH_SHORT).show()
                     }
                 }
