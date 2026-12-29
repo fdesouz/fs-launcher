@@ -55,9 +55,13 @@ class MainActivity : Activity() {
     private lateinit var listBox: LinearLayout
     private lateinit var mainBg: GradientDrawable
     private lateinit var eq: EqualizerView
+    private lateinit var scanBtn: TextView
+    private lateinit var saveLabel: TextView
     private var strokeOn: Boolean? = null
     private val segs = ArrayList<TextView>()
     private var presets = mutableListOf<Presets.Item>()
+    private var onlineFavs = mutableListOf<OnlineStations.Station>()
+    private var online = false
     private var last: RadioClient.State = RadioClient.state
     private var listKey = ""
     private var lastFreqSeen = -1
@@ -67,6 +71,7 @@ class MainActivity : Activity() {
     private var askedLoc = false
 
     private val listener: (RadioClient.State) -> Unit = { s -> last = s; render() }
+    private val onlineListener: () -> Unit = { render() }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -93,12 +98,10 @@ class MainActivity : Activity() {
         return RippleDrawable(ColorStateList.valueOf(p.ripple), g, mask)
     }
 
-    private fun bandColor(band: Int): Int = when (band) {
-        0 -> p.accent
-        1 -> p.green
-        2 -> p.amber
-        else -> p.danger
-    }
+    private fun isAm(band: Int) = band == RadioClient.BAND_AM
+
+    /** FM1, FM2 e FM3 contam como uma banda so; AM e a outra. */
+    private fun sameKind(a: Int, b: Int) = isAm(a) == isAm(b)
 
     private fun label(text: String, sp: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
         this.text = text
@@ -116,16 +119,14 @@ class MainActivity : Activity() {
     }
 
     private fun fmtValue(band: Int, kHz: Int): String =
-        if (kHz <= 0) "--,-" else if (band == RadioClient.BAND_AM) kHz.toString() else String.format(Locale("pt", "BR"), "%.1f", kHz / 1000.0)
+        if (kHz <= 0) "--,-" else if (isAm(band)) kHz.toString() else String.format(Locale("pt", "BR"), "%.1f", kHz / 1000.0)
 
     private fun fmtFull(band: Int, kHz: Int): String =
-        fmtValue(band, kHz) + (if (band == RadioClient.BAND_AM) " kHz" else " MHz")
-
-    private fun bandName(band: Int) = RadioClient.BAND_NAMES.getOrElse(band) { "?" }
+        fmtValue(band, kHz) + (if (isAm(band)) " kHz" else " MHz")
 
     private fun setFreqText(band: Int, kHz: Int) {
         val value = fmtValue(band, kHz)
-        val unit = if (band == RadioClient.BAND_AM) "kHz" else "MHz"
+        val unit = if (isAm(band)) "kHz" else "MHz"
         val sp = SpannableString(value + " " + unit)
         sp.setSpan(RelativeSizeSpan(0.25f), value.length, sp.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         tvFreq.text = sp
@@ -140,6 +141,10 @@ class MainActivity : Activity() {
         setOnClickListener { action() }
         addView(GlyphView(this@MainActivity, kind, if (primary) p.onAccent else p.text), LinearLayout.LayoutParams(dp(44), dp(44)))
         addView(label(caption, 15f, if (primary) p.onAccent else p.muted), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
+    }
+
+    private fun setCaption(index: Int, text: String) {
+        ((controls.getChildAt(index) as LinearLayout).getChildAt(1) as TextView).text = text
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -174,19 +179,33 @@ class MainActivity : Activity() {
         header.addView(menuBtn, LinearLayout.LayoutParams(dp(60), dp(52)))
         left.addView(header, LinearLayout.LayoutParams(-1, -2))
 
+        // seletor: FM (junta FM1, FM2 e FM3), AM e ONLINE
         val segWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = shape(p.card, 22, p.border)
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
-        for (i in 0..3) {
+        val segNames = arrayOf("FM", "AM", "ONLINE")
+        for (i in 0..2) {
             val seg = TextView(this).apply {
-                text = RadioClient.BAND_NAMES[i]
+                text = segNames[i]
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 isClickable = true
-                setOnClickListener { RadioClient.setBand(i) }
+                setOnClickListener {
+                    when (i) {
+                        0 -> {
+                            if (online) leaveOnline()
+                            if (isAm(last.band)) RadioClient.setBand(0)
+                        }
+                        1 -> {
+                            if (online) leaveOnline()
+                            RadioClient.setBand(RadioClient.BAND_AM)
+                        }
+                        else -> enterOnline()
+                    }
+                }
             }
             segs.add(seg)
             segWrap.addView(seg, LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
@@ -214,8 +233,8 @@ class MainActivity : Activity() {
             maxLines = 1
             includeFontPadding = false
             isClickable = true
-            setOnClickListener { showTuneDialog() }
-            setOnLongClickListener { saveOrManage(); true }
+            setOnClickListener { if (online) onlineToggle() else showTuneDialog() }
+            setOnLongClickListener { if (online) favoriteCurrent() else saveOrManage(); true }
             setAutoSizeTextTypeUniformWithConfiguration(44, 150, 2, TypedValue.COMPLEX_UNIT_SP)
         }
         main.addView(tvFreq, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -225,7 +244,7 @@ class MainActivity : Activity() {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             isClickable = true
-            setOnLongClickListener { saveOrManage(); true }
+            setOnLongClickListener { if (online) favoriteCurrent() else saveOrManage(); true }
         }
         eq = EqualizerView(this, p.accent)
         val nameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -262,10 +281,10 @@ class MainActivity : Activity() {
             ctrl(kind, caption, primary, action),
             LinearLayout.LayoutParams(0, dp(96), 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
         )
-        add(GlyphView.SEEK_PREV, "Buscar", true) { RadioClient.seek(false) }
+        add(GlyphView.SEEK_PREV, "Buscar", true) { if (online) onlineStep(-1) else RadioClient.seek(false) }
         add(GlyphView.STEP_PREV, "− 0,1", false) { RadioClient.step(false) }
         add(GlyphView.STEP_NEXT, "+ 0,1", false) { RadioClient.step(true) }
-        add(GlyphView.SEEK_NEXT, "Buscar", true) { RadioClient.seek(true) }
+        add(GlyphView.SEEK_NEXT, "Buscar", true) { if (online) onlineStep(1) else RadioClient.seek(true) }
         left.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         root.addView(left, LinearLayout.LayoutParams(0, -1, 3f))
 
@@ -276,13 +295,14 @@ class MainActivity : Activity() {
         }
         val rHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         rHeader.addView(label("Estações", 21f, p.text, true), LinearLayout.LayoutParams(0, -2, 1f))
-        val scanBtn = label("Varrer", 17f, p.accent, true).apply {
+        scanBtn = label("Varrer", 17f, p.accent, true).apply {
             gravity = Gravity.CENTER
             background = surface(p.card, 26, p.border)
             setPadding(dp(18), 0, dp(18), 0)
             isClickable = true
             setOnClickListener {
-                ScanUi.start(this@MainActivity) {
+                if (online) showOnlineSearch()
+                else ScanUi.start(this@MainActivity) {
                     presets = Presets.load(this@MainActivity)
                     listKey = ""
                     render()
@@ -290,15 +310,16 @@ class MainActivity : Activity() {
             }
         }
         rHeader.addView(scanBtn, LinearLayout.LayoutParams(-2, dp(52)).apply { rightMargin = dp(8) })
+        saveLabel = label("Salvar", 17f, p.onAccent, true)
         val save = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = surface(p.accent, 26)
             setPadding(dp(16), 0, dp(18), 0)
             isClickable = true
-            setOnClickListener { showSaveDialog() }
+            setOnClickListener { if (online) favoriteCurrent() else showSaveDialog() }
             addView(GlyphView(this@MainActivity, GlyphView.PLUS, p.onAccent), LinearLayout.LayoutParams(dp(22), dp(22)))
-            addView(label("Salvar", 17f, p.onAccent, true), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+            addView(saveLabel, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
         }
         rHeader.addView(save, LinearLayout.LayoutParams(-2, dp(52)))
         right.addView(rHeader, LinearLayout.LayoutParams(-1, -2))
@@ -307,6 +328,12 @@ class MainActivity : Activity() {
         root.addView(right, LinearLayout.LayoutParams(0, -1, 2f))
 
         setContentView(root)
+
+        online = OnlinePlayer.tab
+        if (online) {
+            onlineFavs = OnlineStations.favorites(this)
+            applyOnlineUi(true)
+        }
     }
 
     override fun onStart() {
@@ -315,12 +342,14 @@ class MainActivity : Activity() {
         ui.postDelayed(themeCheck, 60000L)
         RadioClient.start(this)
         presets = Presets.load(this)
+        onlineFavs = OnlineStations.favorites(this)
         listKey = ""
         annKey = ""
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED && !askedLoc) {
             askedLoc = true
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), 31)
         }
+        OnlinePlayer.addListener(onlineListener)
         RadioClient.addListener(listener)
         Rds.start { runOnUiThread { render() } }
     }
@@ -329,6 +358,7 @@ class MainActivity : Activity() {
         ui.removeCallbacks(themeCheck)
         Rds.stop()
         RadioClient.removeListener(listener)
+        OnlinePlayer.removeListener(onlineListener)
         super.onStop()
     }
 
@@ -364,9 +394,123 @@ class MainActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------------ modo online
+
+    private fun applyOnlineUi(on: Boolean) {
+        scale.visibility = if (on) View.GONE else View.VISIBLE
+        scanBtn.text = if (on) "Buscar" else "Varrer"
+        saveLabel.text = if (on) "Favoritar" else "Salvar"
+        controls.getChildAt(1).visibility = if (on) View.GONE else View.VISIBLE
+        controls.getChildAt(2).visibility = if (on) View.GONE else View.VISIBLE
+        setCaption(0, if (on) "Anterior" else "Buscar")
+        setCaption(3, if (on) "Próxima" else "Buscar")
+        tvFreq.maxLines = if (on) 2 else 1
+        if (on) tvFreq.setAutoSizeTextTypeUniformWithConfiguration(24, 80, 2, TypedValue.COMPLEX_UNIT_SP)
+        else tvFreq.setAutoSizeTextTypeUniformWithConfiguration(44, 150, 2, TypedValue.COMPLEX_UNIT_SP)
+    }
+
+    private fun enterOnline() {
+        if (online) return
+        online = true
+        OnlinePlayer.tab = true
+        onlineFavs = OnlineStations.favorites(this)
+        applyOnlineUi(true)
+        RadioClient.releaseAudio()
+        listKey = ""
+        render()
+    }
+
+    private fun leaveOnline() {
+        if (!online) return
+        online = false
+        OnlinePlayer.tab = false
+        OnlinePlayer.stop(this)
+        applyOnlineUi(false)
+        if (RadioClient.autoAudio) RadioClient.requestAudio()
+        listKey = ""
+        strokeOn = null
+        render()
+    }
+
+    private fun onlineToggle() {
+        val st = OnlinePlayer.current
+        if (st == null) { showOnlineSearch(); return }
+        val s = OnlinePlayer.status
+        if (s == OnlinePlayer.Status.IDLE || s == OnlinePlayer.Status.ERROR) OnlinePlayer.play(this, st)
+        else OnlinePlayer.stop(this)
+    }
+
+    private fun onlineStep(dir: Int) {
+        if (onlineFavs.isEmpty()) {
+            Toast.makeText(this, "Nenhuma rádio favorita. Use Buscar e Favoritar.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cur = onlineFavs.indexOfFirst { it.url == OnlinePlayer.current?.url }
+        val next = if (cur < 0) (if (dir > 0) 0 else onlineFavs.size - 1) else (cur + dir + onlineFavs.size) % onlineFavs.size
+        OnlinePlayer.play(this, onlineFavs[next])
+    }
+
+    private fun favoriteCurrent() {
+        val st = OnlinePlayer.current
+        if (st == null) { Toast.makeText(this, "Toque em Buscar e escolha uma rádio.", Toast.LENGTH_SHORT).show(); return }
+        if (onlineFavs.any { it.url == st.url }) { Toast.makeText(this, "Já está nos favoritos.", Toast.LENGTH_SHORT).show(); return }
+        onlineFavs.add(st)
+        OnlineStations.saveFavorites(this, onlineFavs)
+        listKey = ""
+        render()
+        Toast.makeText(this, "Favoritada: " + st.name, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showFavMenu(st: OnlineStations.Station) {
+        dialog().setTitle(st.name)
+            .setItems(arrayOf("Remover dos favoritos")) { _, _ ->
+                onlineFavs.removeAll { it.url == st.url }
+                OnlineStations.saveFavorites(this, onlineFavs)
+                listKey = ""
+                render()
+            }.setNegativeButton("Fechar", null).show()
+    }
+
+    private fun showOnlineSearch() {
+        val box = input("nome ou gênero (vazio = mais ouvidas)", InputType.TYPE_CLASS_TEXT)
+        dialog().setTitle("Buscar rádio on-line (" + (if (OnlineStations.world(this)) "mundo" else "Brasil") + ")")
+            .setView(box)
+            .setPositiveButton("Buscar") { _, _ -> runOnlineSearch(box.text.toString().trim()) }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun runOnlineSearch(q: String) {
+        Toast.makeText(this, "Buscando…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val res = try { OnlineStations.search(this, q) } catch (e: Exception) { null }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when {
+                    res == null -> Toast.makeText(this, "Sem internet ou catálogo fora do ar.", Toast.LENGTH_LONG).show()
+                    res.isEmpty() -> Toast.makeText(this, "Nenhuma rádio encontrada.", Toast.LENGTH_LONG).show()
+                    else -> showOnlineResults(res)
+                }
+            }
+        }.start()
+    }
+
+    private fun showOnlineResults(list: List<OnlineStations.Station>) {
+        val names = list.map {
+            it.name + "  ·  " + listOf(it.country, it.codec, if (it.bitrate > 0) it.bitrate.toString() + "k" else "").filter { s -> s.isNotBlank() }.joinToString(" ")
+        }.toTypedArray()
+        dialog().setTitle("Escolha uma rádio")
+            .setItems(names) { _, i -> OnlinePlayer.play(this, list[i]) }
+            .setNegativeButton("Fechar", null).show()
+    }
+
     // ------------------------------------------------------------------ tela
 
-    private fun currentPreset(): Presets.Item? = presets.firstOrNull { it.band == last.band && it.kHz == last.freqKhz }
+    private fun currentPreset(): Presets.Item? =
+        presets.firstOrNull { sameKind(it.band, last.band) && it.kHz == last.freqKhz }
+
+    /** Estacoes salvas da banda atual (FM ou AM), sem repetir frequencia entre os bancos. */
+    private fun shownPresets(): List<Presets.Item> =
+        presets.filter { sameKind(it.band, last.band) }.distinctBy { it.kHz }.sortedBy { it.kHz }
 
     /** Toque longo na frequencia ou no nome: salvar a estacao sintonizada, ou renomear/remover se ja estiver salva. */
     private fun saveOrManage() {
@@ -375,7 +519,13 @@ class MainActivity : Activity() {
         if (ex != null) showPresetMenu(ex) else showSaveDialog()
     }
 
+    private fun tunePreset(pr: Presets.Item) {
+        if (sameKind(pr.band, last.band) && last.connected) RadioClient.tune(pr.kHz)
+        else RadioClient.tuneStation(if (isAm(pr.band)) RadioClient.BAND_AM else 0, pr.kHz)
+    }
+
     private fun render() {
+        if (online) { renderOnline(); return }
         val s = last
         val rds = Rds.info
         val dot = when {
@@ -408,7 +558,7 @@ class MainActivity : Activity() {
             val key = s.band.toString() + ":" + s.freqKhz + ":" + (loc != null)
             if (key != annKey) {
                 annKey = key
-                annMatch = StationNames.find(this, s.band == RadioClient.BAND_AM, s.freqKhz, loc)
+                annMatch = StationNames.find(this, isAm(s.band), s.freqKhz, loc)
             }
             ann = annMatch
         }
@@ -429,36 +579,89 @@ class MainActivity : Activity() {
         // O aviso de busca do radio fica ligado depois de achar a estacao: so vale enquanto a frequencia ainda muda.
         val now = SystemClock.elapsedRealtime()
         if (s.freqKhz != lastFreqSeen) { lastFreqSeen = s.freqKhz; lastChangeAt = now }
+        badgeSeek.text = "BUSCANDO…"
         badgeSeek.visibility = if (s.seeking && now - lastChangeAt < 2500) View.VISIBLE else View.INVISIBLE
         eq.playing = s.connected && badgeSeek.visibility != View.VISIBLE
 
         for ((i, seg) in segs.withIndex()) {
-            val sel = s.connected && i == s.band
+            val sel = s.connected && (if (i == 0) !isAm(s.band) else i == 1 && isAm(s.band))
             seg.background = surface(if (sel) p.accent else Color.TRANSPARENT, 18)
             seg.setTextColor(if (sel) p.onAccent else p.text)
         }
 
         scale.band = s.band
-        scale.marks = presets.filter { it.band == s.band }.map { it.kHz }
+        scale.marks = presets.filter { sameKind(it.band, s.band) }.map { it.kHz }
         scale.interactive = s.connected
         scale.alpha = if (s.connected) 1f else 0.4f
         if (s.connected) scale.setFrequency(s.freqKhz)
         controls.alpha = if (s.connected) 1f else 0.4f
 
-        val key = s.band.toString() + ":" + s.freqKhz + ":" + presets.size + ":" + s.connected
+        val key = "fm:" + (if (isAm(s.band)) "am" else "fm") + ":" + s.freqKhz + ":" + presets.size + ":" + s.connected
         if (key != listKey) { listKey = key; rebuildList() }
+    }
+
+    private fun renderOnline() {
+        val st = OnlinePlayer.current
+        val status = OnlinePlayer.status
+        val dot = when (status) {
+            OnlinePlayer.Status.PLAYING -> p.green
+            OnlinePlayer.Status.LOADING -> p.amber
+            OnlinePlayer.Status.ERROR -> p.danger
+            OnlinePlayer.Status.IDLE -> p.divider
+        }
+        statusDot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(dot) }
+        tvStatus.text = when (status) {
+            OnlinePlayer.Status.LOADING -> if (OnlinePlayer.message.isNotBlank()) OnlinePlayer.message else "Conectando…"
+            OnlinePlayer.Status.PLAYING -> "Tocando pela internet"
+            OnlinePlayer.Status.ERROR -> OnlinePlayer.message
+            OnlinePlayer.Status.IDLE -> "Rádio on-line"
+        }
+        tvStatus.setTextColor(if (status == OnlinePlayer.Status.ERROR) p.danger else p.muted)
+
+        val playing = status == OnlinePlayer.Status.PLAYING
+        if (strokeOn != playing) {
+            strokeOn = playing
+            if (playing) mainBg.setStroke(dp(2), tint(p.accent, 170))
+            else mainBg.setStroke(dp(1), p.border)
+        }
+
+        tvFreq.text = st?.name ?: "On-line"
+        tvFreq.alpha = if (st == null || status == OnlinePlayer.Status.IDLE) 0.6f else 1f
+        tvName.text = if (st == null) "" else listOf(st.country, st.codec, if (st.bitrate > 0) st.bitrate.toString() + " kbps" else "")
+            .filter { it.isNotBlank() }.joinToString(" · ")
+        tvRt.text = when {
+            st == null -> "Toque em Buscar e escolha uma rádio"
+            status == OnlinePlayer.Status.IDLE -> "Toque no nome para tocar de novo"
+            else -> ""
+        }
+        badgeStereo.visibility = View.INVISIBLE
+        badgePty.visibility = View.INVISIBLE
+        badgeSeek.text = "CONECTANDO…"
+        badgeSeek.visibility = if (status == OnlinePlayer.Status.LOADING) View.VISIBLE else View.INVISIBLE
+        eq.playing = playing
+
+        for ((i, seg) in segs.withIndex()) {
+            val sel = i == 2
+            seg.background = surface(if (sel) p.accent else Color.TRANSPARENT, 18)
+            seg.setTextColor(if (sel) p.onAccent else p.text)
+        }
+        controls.alpha = 1f
+
+        val key = "on:" + onlineFavs.size + ":" + (st?.url ?: "") + ":" + status
+        if (key != listKey) { listKey = key; rebuildOnlineList() }
     }
 
     private fun rebuildList() {
         listBox.removeAllViews()
-        if (presets.isEmpty()) {
+        val list = shownPresets()
+        if (list.isEmpty()) {
             listBox.addView(label("Nenhuma estação salva. Sintonize e toque em Salvar, ou use Varrer.", 16f, p.muted).apply {
                 setPadding(dp(4), dp(8), dp(4), 0)
             })
             return
         }
-        for (pr in presets) {
-            val sel = last.connected && pr.band == last.band && pr.kHz == last.freqKhz
+        for (pr in list) {
+            val sel = last.connected && sameKind(pr.band, last.band) && pr.kHz == last.freqKhz
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -466,7 +669,7 @@ class MainActivity : Activity() {
                 setPadding(dp(16), dp(10), dp(16), dp(10))
                 background = if (sel) surfaceGrad(tint(p.accent, 110), p.iconBg, 20, p.accent) else surface(p.card, 20, p.border)
                 isClickable = true
-                setOnClickListener { RadioClient.tuneStation(pr.band, pr.kHz) }
+                setOnClickListener { tunePreset(pr) }
                 setOnLongClickListener { showPresetMenu(pr); true }
             }
             if (sel) row.addView(View(this).apply { background = shape(p.accent, 3) }, LinearLayout.LayoutParams(dp(5), dp(36)).apply { rightMargin = dp(10) })
@@ -478,11 +681,51 @@ class MainActivity : Activity() {
             })
             if (pr.name.isNotBlank()) col.addView(label(fmtFull(pr.band, pr.kHz), 15f, p.muted))
             row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
-            val bc = bandColor(pr.band)
-            row.addView(label(bandName(pr.band), 13f, bc, true).apply {
+            val bc = if (isAm(pr.band)) p.amber else p.accent
+            row.addView(label(if (isAm(pr.band)) "AM" else "FM", 13f, bc, true).apply {
                 background = shape(tint(bc, 38), 10)
                 setPadding(dp(10), dp(3), dp(10), dp(3))
             })
+            listBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(5), 0, dp(5)) })
+        }
+    }
+
+    private fun rebuildOnlineList() {
+        listBox.removeAllViews()
+        if (onlineFavs.isEmpty()) {
+            listBox.addView(label("Nenhuma rádio on-line favorita. Toque em Buscar, escolha uma rádio e depois em Favoritar.", 16f, p.muted).apply {
+                setPadding(dp(4), dp(8), dp(4), 0)
+            })
+            return
+        }
+        val active = OnlinePlayer.status != OnlinePlayer.Status.IDLE
+        for (st in onlineFavs) {
+            val sel = active && OnlinePlayer.current?.url == st.url
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(68)
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                background = if (sel) surfaceGrad(tint(p.accent, 110), p.iconBg, 20, p.accent) else surface(p.card, 20, p.border)
+                isClickable = true
+                setOnClickListener { OnlinePlayer.play(this@MainActivity, st) }
+                setOnLongClickListener { showFavMenu(st); true }
+            }
+            if (sel) row.addView(View(this).apply { background = shape(p.accent, 3) }, LinearLayout.LayoutParams(dp(5), dp(36)).apply { rightMargin = dp(10) })
+            row.addView(GlyphView(this, GlyphView.STAR, if (sel) p.amber else p.divider), LinearLayout.LayoutParams(dp(24), dp(24)))
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(label(st.name, 20f, if (sel) p.accent else p.text, true).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+            val sub = listOf(st.country, st.codec).filter { it.isNotBlank() }.joinToString(" · ")
+            if (sub.isNotBlank()) col.addView(label(sub, 15f, p.muted))
+            row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
+            if (st.bitrate > 0) {
+                row.addView(label(st.bitrate.toString() + "k", 13f, p.accent, true).apply {
+                    background = shape(tint(p.accent, 38), 10)
+                    setPadding(dp(10), dp(3), dp(10), dp(3))
+                })
+            }
             listBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(5), 0, dp(5)) })
         }
     }
@@ -495,7 +738,7 @@ class MainActivity : Activity() {
 
     private fun showTuneDialog() {
         if (!last.connected) { Toast.makeText(this, "Sem conexão com o rádio.", Toast.LENGTH_SHORT).show(); return }
-        val am = last.band == RadioClient.BAND_AM
+        val am = isAm(last.band)
         val box = input(if (am) "ex.: 810" else "ex.: 98,1", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         dialog().setTitle(if (am) "Frequência (kHz)" else "Frequência (MHz)")
             .setView(box)
@@ -514,14 +757,16 @@ class MainActivity : Activity() {
         if (!last.connected) { Toast.makeText(this, "Sem conexão com o rádio.", Toast.LENGTH_SHORT).show(); return }
         val band = last.band
         val kHz = last.freqKhz
-        val existing = presets.firstOrNull { it.band == band && it.kHz == kHz }
+        val existing = presets.firstOrNull { sameKind(it.band, band) && it.kHz == kHz }
         val suggestion = existing?.name ?: (Rds.info?.ps?.takeIf { it.isNotBlank() } ?: last.ps.takeIf { it.isNotBlank() } ?: (annMatch?.st?.entity ?: ""))
         val box = input("nome (opcional)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, suggestion)
-        dialog().setTitle("Salvar " + fmtFull(band, kHz) + " (" + bandName(band) + ")")
+        dialog().setTitle("Salvar " + fmtFull(band, kHz))
             .setView(box)
             .setPositiveButton("Salvar") { _, _ ->
                 val name = box.text.toString().trim()
-                if (existing != null) existing.name = name else presets.add(Presets.Item(band, kHz, name))
+                if (existing != null) {
+                    presets.filter { sameKind(it.band, band) && it.kHz == kHz }.forEach { it.name = name }
+                } else presets.add(Presets.Item(band, kHz, name))
                 presets.sortWith(compareBy({ it.band }, { it.kHz }))
                 Presets.save(this, presets)
                 listKey = ""
@@ -537,11 +782,12 @@ class MainActivity : Activity() {
                     val box = input("nome", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, item.name)
                     dialog().setTitle("Nome da estação").setView(box)
                         .setPositiveButton("Salvar") { _, _ ->
-                            item.name = box.text.toString().trim()
+                            val name = box.text.toString().trim()
+                            presets.filter { sameKind(it.band, item.band) && it.kHz == item.kHz }.forEach { it.name = name }
                             Presets.save(this, presets); listKey = ""; render()
                         }.setNegativeButton("Cancelar", null).show()
                 } else {
-                    presets.remove(item)
+                    presets.removeAll { sameKind(it.band, item.band) && it.kHz == item.kHz }
                     Presets.save(this, presets); listKey = ""; render()
                 }
             }.setNegativeButton("Fechar", null).show()
@@ -585,7 +831,8 @@ class MainActivity : Activity() {
             "Exportar estações salvas",
             "Importar estações salvas",
             "Tema: " + Theme.label(this),
-            "Cor de destaque: " + Theme.accentLabel(this)
+            "Cor de destaque: " + Theme.accentLabel(this),
+            "Rádios on-line: " + (if (OnlineStations.world(this)) "no mundo todo" else "só no Brasil") + " (tocar para trocar)"
         )
         dialog().setTitle("FS Rádio")
             .setItems(items) { _, i ->
@@ -595,13 +842,14 @@ class MainActivity : Activity() {
                     2 -> RadioClient.releaseAudio()
                     3 -> RadioClient.seekInverted = !RadioClient.seekInverted
                     4 -> RadioClient.autoAudio = !RadioClient.autoAudio
-                    5 -> { RadioClient.shutdown(); finish() }
+                    5 -> { OnlinePlayer.stop(this); OnlinePlayer.tab = false; RadioClient.shutdown(); finish() }
                     6 -> Toast.makeText(this, RadioClient.info(), Toast.LENGTH_LONG).show()
                     7 -> dialog().setTitle("Diagnóstico do RDS").setMessage(Rds.diag()).setPositiveButton("Fechar", null).show()
                     8 -> exportPresets()
                     9 -> importPresets()
                     10 -> Theme.showChooser(this) { recreate() }
                     11 -> Theme.showAccentChooser(this) { recreate() }
+                    12 -> OnlineStations.setWorld(this, !OnlineStations.world(this))
                 }
             }.setNegativeButton("Fechar", null).show()
     }
