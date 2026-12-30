@@ -322,7 +322,7 @@ object SelfTest {
                     }
                 }
                 if (tot == 0) line("Sem estações salvas para comparar.")
-                else chk("Nomes pela Anatel", hit > 0, hit + " de " + tot + " frequências salvas com correspondência (se for zero, a base não foi importada)")
+                else chk("Nomes pela Anatel", hit > 0, hit.toString() + " de " + tot.toString() + " frequências salvas com correspondência (se for zero, a base não foi importada)")
             } catch (e: Throwable) {
                 chk("Base da Anatel", false, "erro: " + e.javaClass.simpleName + " " + (e.message ?: ""))
             }
