@@ -11,7 +11,8 @@ import android.os.Parcel
  * A resposta traz 5 textos em ordem nao confirmada; por isso cada um e classificado pelo conteudo:
  * tipo de programa (lista do RDS), texto de radio (o mais longo), nome da estacao (curto, com letra ou ponto).
  *
- * Tambem envia comandos de ligar/desligar ao mesmo servico (ver TunerFlags).
+ * Tambem envia comandos de ligar/desligar ao mesmo servico (ver TunerFlags) e le, so para diagnostico,
+ * as listas de predefinicoes da central (getPreset, codigo 16).
  */
 object Rds {
     class Info(val ps: String, val rt: String, val pty: String, val state: String, val stereo: Boolean, val raw: String)
@@ -21,9 +22,12 @@ object Rds {
     @Volatile var error: String = ""
         private set
     @Volatile private var lastSend: String = ""
+    @Volatile private var presetsDump: String = ""
 
     private const val DESC = "android.radio.IRadioPlayer"
     private const val T_GET_INFO = 12
+    private const val T_GET_PRESET = 16
+    private val BAND_LABELS = arrayOf("FM1", "FM2", "FM3", "AM")
 
     private val PTY_NAMES = setOf(
         "none", "news", "info", "information", "sport", "sports", "talk", "rock m", "rock", "pop m", "pop",
@@ -42,6 +46,7 @@ object Rds {
     private var binder: IBinder? = null
     private var checked = 0
     private var fatal = false
+    private var readCount = 0
 
     fun start(cb: () -> Unit) {
         onUpdate = cb
@@ -110,6 +115,29 @@ object Rds {
         }.also { it.isDaemon = true; it.start() }
     }
 
+    /** Le as listas de predefinicoes da central (so leitura), para o diagnostico. */
+    private fun readPresets(b: IBinder) {
+        val sb = StringBuilder()
+        for (band in 0..3) {
+            val d = Parcel.obtain()
+            val r = Parcel.obtain()
+            try {
+                d.writeInterfaceToken(DESC)
+                d.writeInt(band)
+                b.transact(T_GET_PRESET, d, r, 0)
+                r.readException()
+                val arr = r.createIntArray()
+                sb.append(BAND_LABELS[band]).append(": ").append(arr?.joinToString(", ") ?: "nulo").append('\n')
+            } catch (e: Throwable) {
+                sb.append(BAND_LABELS[band]).append(": erro ").append(e.javaClass.simpleName).append('\n')
+            } finally {
+                d.recycle()
+                r.recycle()
+            }
+        }
+        presetsDump = sb.toString().trim()
+    }
+
     private fun isPty(s: String) = s.trim().trimEnd('.').lowercase() in PTY_NAMES
 
     /** Devolve (nome, texto, tipo, estado) a partir dos 5 textos crus. */
@@ -173,6 +201,7 @@ object Rds {
                 d.recycle()
                 r.recycle()
             }
+            if (readCount++ % 15 == 0) readPresets(b)
         } catch (e: Throwable) {
             error = e.javaClass.simpleName + ": " + (e.message ?: "")
             info = null
@@ -185,6 +214,8 @@ object Rds {
         val base = if (i != null)
             "RDS lido. nome='" + i.ps + "' texto='" + i.rt + "' estado='" + i.state + "' tipo='" + i.pty + "'\n" + i.raw
         else "RDS indisponível: " + (if (error.isEmpty()) "aguardando leitura" else error)
-        return base + (if (lastSend.isEmpty()) "" else "\nÚltimo comando: " + lastSend)
+        return base +
+            (if (lastSend.isEmpty()) "" else "\nÚltimo comando: " + lastSend) +
+            (if (presetsDump.isEmpty()) "" else "\nPredefinições da central:\n" + presetsDump)
     }
 }
