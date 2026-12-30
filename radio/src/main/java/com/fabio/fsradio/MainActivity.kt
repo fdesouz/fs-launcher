@@ -872,6 +872,30 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Roda o teste completo e mostra o relatorio no fim (tambem gravado em Download e copiado). */
+    private fun startSelfTest() {
+        if (SelfTest.running) { Toast.makeText(this, "O teste já está em andamento.", Toast.LENGTH_SHORT).show(); return }
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val dlg = dialog().setTitle("Teste completo").setMessage("Iniciando…").setCancelable(false)
+            .setNegativeButton("Cancelar") { _, _ -> SelfTest.cancel() }.create()
+        dlg.show()
+        SelfTest.run(this, { msg -> runOnUiThread { dlg.setMessage(msg) } }) { path, text ->
+            runOnUiThread {
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                try { dlg.dismiss() } catch (_: Throwable) { }
+                try {
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("teste", text))
+                } catch (_: Throwable) { }
+                if (!isFinishing && !isDestroyed) {
+                    dialog().setTitle("Teste concluído")
+                        .setMessage("Arquivo: " + path + "\n(o texto também foi copiado para a área de transferência)\n\n" + text)
+                        .setPositiveButton("Fechar", null).show()
+                }
+            }
+        }
+    }
+
     private fun showMenu() {
         val items = arrayOf(
             "Estações perto de você",
@@ -887,7 +911,7 @@ class MainActivity : Activity() {
             "Tema: " + Theme.label(this),
             "Cor de destaque: " + Theme.accentLabel(this),
             "Rádios on-line: " + (if (OnlineStations.world(this)) "no mundo todo" else "só no Brasil") + " (tocar para trocar)"
-        ) + TunerFlags.all.map { TunerFlags.label(this, it) }
+        ) + TunerFlags.all.map { TunerFlags.label(this, it) } + "Teste completo (gera relatório em texto)"
         dialog().setTitle("FS Rádio")
             .setItems(items) { _, i ->
                 when (i) {
@@ -905,10 +929,15 @@ class MainActivity : Activity() {
                     11 -> Theme.showAccentChooser(this) { recreate() }
                     12 -> OnlineStations.setWorld(this, !OnlineStations.world(this))
                     else -> {
-                        val f = TunerFlags.all[i - 13]
-                        val on = TunerFlags.toggle(this, f)
-                        paintFlags()
-                        Toast.makeText(this, f.title + (if (on) " ligado" else " desligado"), Toast.LENGTH_SHORT).show()
+                        val idx = i - 13
+                        if (idx >= TunerFlags.all.size) {
+                            startSelfTest()
+                        } else {
+                            val f = TunerFlags.all[idx]
+                            val on = TunerFlags.toggle(this, f)
+                            paintFlags()
+                            Toast.makeText(this, f.title + (if (on) " ligado" else " desligado"), Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }.setNegativeButton("Fechar", null).show()
