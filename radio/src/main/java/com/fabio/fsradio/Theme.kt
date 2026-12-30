@@ -147,6 +147,7 @@ object Theme {
 
     /** Escolhe a paleta do momento; chamar no onCreate de cada tela, antes de montar as views. */
     fun init(ctx: Context): Pal {
+        Fonts.install(ctx)
         val base = if (computeNight(ctx)) NIGHT else DAY
         current = withAccent(base, accentIndex(ctx))
         return current
