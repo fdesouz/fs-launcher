@@ -64,7 +64,9 @@ object ScanUi {
         var n = 0
         for (f in found) {
             val name = nameFor(a, loc, f)
-            val ex = items.firstOrNull { it.band == f.band && it.kHz == f.kHz }
+            // FM1, FM2 e FM3 contam como uma banda so (FM); AM e a outra.
+            val fAm = f.band == RadioClient.BAND_AM
+            val ex = items.firstOrNull { (it.band == RadioClient.BAND_AM) == fAm && it.kHz == f.kHz }
             if (ex != null) { if (ex.name.isBlank() && name.isNotBlank()) ex.name = name; continue }
             items.add(Presets.Item(f.band, f.kHz, name))
             n++

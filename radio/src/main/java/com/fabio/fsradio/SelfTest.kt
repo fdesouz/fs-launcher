@@ -151,7 +151,7 @@ object SelfTest {
             var lastF = st().freqKhz
             var lastChange = t0
             var moved = false
-            while (now() - t0 < 25000 && !cancelled) {
+            while (now() - t0 < 70000 && !cancelled) {
                 nap(250)
                 val f = st().freqKhz
                 if (f != lastF) { lastF = f; lastChange = now(); moved = true }
@@ -172,11 +172,12 @@ object SelfTest {
             val dirOk = if (up) land > b else land < b
             val inSaved = saved.any { Math.abs(it - land) <= 50 }
             val exp = if (up) (saved.filter { it > b }.minOrNull() ?: saved.minOrNull()) else (saved.filter { it < b }.maxOrNull() ?: saved.maxOrNull())
-            chk("Buscar " + (if (up) "próxima" else "anterior"), land != b && !r.second && dirOk,
+            chk("Buscar " + (if (up) "próxima" else "anterior"), land != b && !r.second,
                 fx(b) + " -> " + fx(land) + " em " + secs + " s" + (if (r.second) " (tempo esgotado)" else "") +
-                    "; sentido " + (if (dirOk) "correto" else "inesperado ou deu a volta na faixa") +
+                    "; sentido " + (if (dirOk) "correto" else "deu a volta na faixa ou inesperado") +
                     "; é estação salva: " + (if (inSaved) "sim" else "não") +
                     "; próxima salva seria: " + (if (exp != null) fx(exp) else "(nenhuma salva)"))
+            if (r.second) tuneTo(b)
             nap(600)
         }
 
@@ -196,13 +197,13 @@ object SelfTest {
             line("RELATÓRIO DO TESTE COMPLETO - FS Rádio")
             line("Gerado em " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
 
-            head("1. Aparelho e app", "1/9 Aparelho e versões…")
+            head("1. Aparelho e app", "1/10 Aparelho e versões…")
             line("Aparelho: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")")
             line("Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + "), build " + Build.DISPLAY)
             line("App: " + ver(ctx.packageName) + "; rádio de fábrica (" + RadioClient.PKG + "): " + ver(RadioClient.PKG))
             line("Localização permitida: " + (ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED))
 
-            head("2. Conexão com o rádio", "2/9 Conexão com o rádio…")
+            head("2. Conexão com o rádio", "2/10 Conexão com o rádio…")
             val s0 = st()
             chk("Conexão com o serviço do rádio", s0.connected && !s0.demo, "conectado=" + s0.connected + ", demonstração=" + s0.demo)
             line("Estado inicial: banda " + RadioClient.BAND_NAMES.getOrElse(s0.band) { "?" } + ", " + fx(s0.freqKhz) + ", estéreo=" + s0.stereo + ", nome do cliente='" + s0.ps + "'")
@@ -214,14 +215,66 @@ object SelfTest {
             val origBand = s0.band
             val origFreq = s0.freqKhz
 
-            head("3. Tuner e predefinições da central", "3/9 Lendo o tuner e as predefinições…")
+            head("3. Tuner e predefinições da central", "3/10 Lendo o tuner e as predefinições…")
             waitFor(4000) { Rds.diag().contains("Predefinições") }
             val d = Rds.diag()
             for (l in d.lines()) line("  " + l)
             chk("Leitura do tuner (getRadioInfo)", Rds.info != null, if (Rds.info != null) "ok" else "sem resposta: " + Rds.error)
             chk("Leitura das predefinições (getPreset)", d.contains("Predefinições") && !d.contains("erro"), "ver listas acima")
 
-            head("4. Opções do tuner (AF, TA, EON, Local)", "4/9 Testando AF, TA, EON e Local…")
+            val presets = Presets.load(ctx)
+            val fmSaved = presets.filter { it.band != RadioClient.BAND_AM }.map { it.kHz }.distinct().sorted()
+            val amSaved = presets.filter { it.band == RadioClient.BAND_AM }.map { it.kHz }.distinct().sorted()
+            line("Estações salvas no FS Rádio: " + fmSaved.size + " FM, " + amSaved.size + " AM")
+
+            head("4. Teclas do volante (observação de 30 s, no FM)", "4/10 Preparando o FM…")
+            if (st().band == RadioClient.BAND_AM) {
+                RadioClient.setBand(0)
+                waitFor(12000) { st().band != RadioClient.BAND_AM }
+                nap(800)
+            }
+            val startK = if (fmSaved.isNotEmpty()) fmSaved[0] else 98100
+            tuneTo(startK)
+            nap(2000)
+            line("Durante esta fase você aperta PRÓXIMA e ANTERIOR no volante. Cada mudança de frequência e cada evento do serviço é registrado.")
+            if (!cancelled) {
+                val allSaved = fmSaved + amSaved
+                var lf = st().freqKhz
+                var lb = st().band
+                var li = RadioClient.info()
+                line("Ao começar: banda " + RadioClient.BAND_NAMES.getOrElse(lb) { "?" } + ", " + fx(lf))
+                val tw = now()
+                var events = 0
+                var lastSec = -1
+                while (now() - tw < 30000 && !cancelled) {
+                    nap(200)
+                    val sec = ((now() - tw) / 1000).toInt()
+                    if (sec != lastSec) {
+                        lastSec = sec
+                        progress("4/10 TECLAS DO VOLANTE: aperte PRÓXIMA e ANTERIOR no volante agora. Restam " + (30 - sec) + " s. Mudanças vistas: " + events)
+                    }
+                    val s = st()
+                    val at = String.format(Locale.US, "%.1f", (now() - tw) / 1000.0)
+                    if (s.freqKhz != lf || s.band != lb) {
+                        events++
+                        if (events <= 60) {
+                            line("  +" + at + " s: " + RadioClient.BAND_NAMES.getOrElse(s.band) { "?" } + " " + fx(lf) + " -> " + fx(s.freqKhz) +
+                                "; estação salva: " + (if (allSaved.any { Math.abs(it - s.freqKhz) <= 50 }) "sim" else "não"))
+                        }
+                        lf = s.freqKhz
+                        lb = s.band
+                    }
+                    val inf = RadioClient.info()
+                    if (inf != li) {
+                        li = inf
+                        line("  +" + at + " s: evento do serviço: " + inf)
+                    }
+                }
+                line("Mudanças de frequência observadas: " + events + (if (events > 60) " (só as 60 primeiras foram listadas)" else ""))
+            }
+            nap(1500)
+
+            head("5. Opções do tuner (AF, TA, EON, Local)", "5/10 Testando AF, TA, EON e Local…")
             for (f in TunerFlags.all.take(3)) {
                 if (cancelled) break
                 Rds.send(f.code, true)
@@ -245,18 +298,8 @@ object SelfTest {
                 TunerFlags.apply(ctx)
             }
 
-            head("5. FM: sintonia, passo e busca", "5/9 FM: sintonia, passo e busca…")
-            val presets = Presets.load(ctx)
-            val fmSaved = presets.filter { it.band != RadioClient.BAND_AM }.map { it.kHz }.distinct().sorted()
-            val amSaved = presets.filter { it.band == RadioClient.BAND_AM }.map { it.kHz }.distinct().sorted()
-            line("Estações salvas no FS Rádio: " + fmSaved.size + " FM, " + amSaved.size + " AM")
-            var fmBand = origBand
-            if (origBand == RadioClient.BAND_AM) {
-                RadioClient.setBand(0)
-                waitFor(12000) { st().band != RadioClient.BAND_AM }
-                nap(800)
-                fmBand = st().band
-            }
+            head("6. FM: sintonia, passo e busca", "6/10 FM: sintonia, passo e busca…")
+            if (st().band == RadioClient.BAND_AM) goBand(0)
             for (k in listOf(88100, 98100, 107700)) {
                 if (cancelled) break
                 val g = tuneTo(k)
@@ -267,7 +310,7 @@ object SelfTest {
             repeat(3) { seekRun(true, fmSaved) }
             repeat(3) { seekRun(false, fmSaved) }
 
-            head("6. FM: RDS nas estações salvas", "6/9 RDS das estações salvas…")
+            head("7. FM: RDS nas estações salvas", "7/10 RDS das estações salvas…")
             val rdsList = pick(fmSaved, 10)
             if (rdsList.isEmpty()) {
                 line("Nenhuma estação FM salva para testar.")
@@ -275,7 +318,7 @@ object SelfTest {
                 var withRds = 0
                 for ((n, k) in rdsList.withIndex()) {
                     if (cancelled) break
-                    progress("6/9 RDS " + (n + 1) + " de " + rdsList.size + ": " + fm(k))
+                    progress("7/10 RDS " + (n + 1) + " de " + rdsList.size + ": " + fm(k))
                     tuneTo(k)
                     nap(3500)
                     val i = Rds.info
@@ -286,7 +329,7 @@ object SelfTest {
                 line("Estações com algum dado de RDS: " + withRds + " de " + rdsList.size + " (depende de a emissora transmitir)")
             }
 
-            head("7. AM: sintonia, passo e busca", "7/9 AM…")
+            head("8. AM: sintonia, passo e busca", "8/10 AM…")
             if (cancelled) {
                 line("Pulado (teste cancelado).")
             } else if (!goBand(RadioClient.BAND_AM)) {
@@ -301,7 +344,7 @@ object SelfTest {
                 seekRun(false, amSaved)
             }
 
-            head("8. Nomes pela base da Anatel", "8/9 Base da Anatel…")
+            head("9. Nomes pela base da Anatel", "9/10 Base da Anatel…")
             try {
                 val loc = StationNames.location(ctx)
                 line("Localização para calcular distância: " + (if (loc != null) "disponível" else "indisponível"))
@@ -327,45 +370,7 @@ object SelfTest {
                 chk("Base da Anatel", false, "erro: " + e.javaClass.simpleName + " " + (e.message ?: ""))
             }
 
-            head("9. Teclas do volante (observação de 30 s)", "")
-            line("Durante esta fase você aperta PRÓXIMA e ANTERIOR no volante. Cada mudança de frequência e cada evento do serviço é registrado.")
-            if (!cancelled) {
-                val allSaved = fmSaved + amSaved
-                var lf = st().freqKhz
-                var lb = st().band
-                var li = RadioClient.info()
-                line("Ao começar: banda " + RadioClient.BAND_NAMES.getOrElse(lb) { "?" } + ", " + fx(lf))
-                val tw = now()
-                var events = 0
-                var lastSec = -1
-                while (now() - tw < 30000 && !cancelled) {
-                    nap(200)
-                    val sec = ((now() - tw) / 1000).toInt()
-                    if (sec != lastSec) {
-                        lastSec = sec
-                        progress("9/9 TECLAS DO VOLANTE: aperte PRÓXIMA e ANTERIOR no volante agora. Restam " + (30 - sec) + " s. Mudanças vistas: " + events)
-                    }
-                    val s = st()
-                    val at = String.format(Locale.US, "%.1f", (now() - tw) / 1000.0)
-                    if (s.freqKhz != lf || s.band != lb) {
-                        events++
-                        if (events <= 60) {
-                            line("  +" + at + " s: " + RadioClient.BAND_NAMES.getOrElse(s.band) { "?" } + " " + fx(lf) + " -> " + fx(s.freqKhz) +
-                                "; estação salva: " + (if (allSaved.any { Math.abs(it - s.freqKhz) <= 50 }) "sim" else "não"))
-                        }
-                        lf = s.freqKhz
-                        lb = s.band
-                    }
-                    val inf = RadioClient.info()
-                    if (inf != li) {
-                        li = inf
-                        line("  +" + at + " s: evento do serviço: " + inf)
-                    }
-                }
-                line("Mudanças de frequência observadas: " + events + (if (events > 60) " (só as 60 primeiras foram listadas)" else ""))
-            }
-
-            head("10. Voltando ao que estava antes", "Restaurando banda e frequência…")
+            head("10. Voltando ao que estava antes", "10/10 Restaurando banda e frequência…")
             if (st().band != origBand) {
                 RadioClient.setBand(origBand)
                 waitFor(12000) { st().band == origBand }

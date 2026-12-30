@@ -174,13 +174,19 @@ object Rds {
                 return
             }
             fatal = false
+            // As predefinicoes sao lidas primeiro, para aparecerem mesmo quando o getRadioInfo devolve nulo.
+            if (readCount++ % 15 == 0) readPresets(b)
             val d = Parcel.obtain()
             val r = Parcel.obtain()
             try {
                 d.writeInterfaceToken(DESC)
                 b.transact(T_GET_INFO, d, r, 0)
                 r.readException()
-                if (r.readInt() == 0) { error = "getRadioInfo devolveu nulo"; info = null; return }
+                if (r.readInt() == 0) {
+                    error = "getRadioInfo devolveu nulo (resposta de " + r.dataSize() + " bytes)"
+                    info = null
+                    return
+                }
                 val freq = r.readInt()
                 val scan = r.readInt()
                 val stereo = r.readInt() != 0
@@ -201,7 +207,6 @@ object Rds {
                 d.recycle()
                 r.recycle()
             }
-            if (readCount++ % 15 == 0) readPresets(b)
         } catch (e: Throwable) {
             error = e.javaClass.simpleName + ": " + (e.message ?: "")
             info = null
