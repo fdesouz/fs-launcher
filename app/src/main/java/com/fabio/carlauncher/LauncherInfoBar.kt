@@ -36,7 +36,10 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -115,6 +118,9 @@ internal fun MainActivity.buildHome() {
 
 /** Esquerda: relógio e velocidade. Centro: mídia e Bluetooth. Direita: tempo, temperatura e cidade. */
 internal fun MainActivity.buildInfoBar(): View {
+    // Escuta a temperatura externa que a central recebe do carro (CAN).
+    LauncherCarTemp.start(applicationContext)
+
     val bar = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -294,6 +300,8 @@ internal fun MainActivity.buildInfoBar(): View {
 // ------------------------------------------------------------------ tempo
 
 internal fun MainActivity.maybeFetchWeather() {
+    // Chamada a cada 2 s pelo ticker: aproveita para atualizar a temperatura do carro no número grande.
+    updateWeatherViews()
     val a = anyLoc ?: return
     val now = SystemClock.elapsedRealtime()
     val stale = weatherAt == 0L || now - weatherAt > (if (weatherFailed) 60_000L else 20 * 60_000L)
@@ -326,12 +334,28 @@ internal fun MainActivity.requestWeather(lat: Double, lon: Double): Weather? = L
 
 internal fun MainActivity.weatherKind(code: Int): Int = LauncherWeather.kind(code)
 
+/** Numero grande: temperatura do carro quando ha leitura recente (com a marca "carro"), senao a da previsao. */
+internal fun MainActivity.showTemperature(forecast: Double?) {
+    val car = LauncherCarTemp.current()
+    if (car != null) {
+        val base = car.roundToInt().toString() + "°"
+        val s = SpannableString(base + " carro")
+        s.setSpan(RelativeSizeSpan(0.4f), base.length, s.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (tvTemp.text.toString() != s.toString()) tvTemp.text = s
+        tvTemp.contentDescription = "Temperatura externa do carro"
+    } else {
+        val t = if (forecast != null) forecast.roundToInt().toString() + "°" else "--°"
+        if (tvTemp.text.toString() != t) tvTemp.text = t
+        tvTemp.contentDescription = "Temperatura da previsão"
+    }
+}
+
 internal fun MainActivity.updateWeatherViews() {
     val w = weather
     if (w == null) {
         tvWeatherRisk.text = "Chuva — · UV —"
         weatherIcon.kind = 6
-        tvTemp.text = "--°"
+        showTemperature(null)
         tvCond.text = when {
             anyLoc == null -> "Aguardando localização"
             weatherFailed -> "Sem internet para a previsão"
@@ -339,7 +363,7 @@ internal fun MainActivity.updateWeatherViews() {
         }
     } else {
         weatherIcon.kind = weatherKind(w.code)
-        tvTemp.text = w.temp.roundToInt().toString() + "°"
+        showTemperature(w.temp)
         tvCond.text = LauncherWeather.text(w.code) + if (LauncherWeather.isStale(w, weatherFailed)) " · antiga" else ""
         tvWeatherRisk.text = LauncherWeather.riskLine(w, weatherFailed)
     }
