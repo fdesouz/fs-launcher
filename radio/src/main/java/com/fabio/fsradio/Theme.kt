@@ -21,7 +21,7 @@ import kotlin.math.tan
 /**
  * Tema claro e escuro do FS Radio, com as mesmas cores do launcher. Modo: auto, day ou night.
  * O modo e unico: vem do arquivo de preferencias do launcher (mesmo APK), entao trocar o tema em um muda o outro.
- * A cor de destaque (azul do launcher por padrao) pode ser trocada so no radio.
+ * A cor de destaque tambem e unica: fica em ui_accent_idx nas preferencias do launcher (azul por padrao).
  */
 object Theme {
     class Pal(
@@ -56,7 +56,7 @@ object Theme {
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("fsradio", Context.MODE_PRIVATE)
 
-    /** Preferencias do launcher: guardam o modo do tema e o nascer e o por do sol do dia. */
+    /** Preferencias do launcher: guardam o modo do tema, a cor de destaque e o nascer e o por do sol do dia. */
     private fun launcherPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
     fun mode(ctx: Context): String = launcherPrefs(ctx).getString("ui_theme_mode", "auto") ?: "auto"
@@ -75,11 +75,16 @@ object Theme {
     private val ACCENT_NIGHT = arrayOf(null, "#81C995", "#FFB74D", "#F28B82", "#D0BCFF")
     private val ACCENT_DAY = arrayOf(null, "#1E7B34", "#C25E00", "#B3261E", "#6750A4")
 
-    fun accentIndex(ctx: Context): Int = prefs(ctx).getInt("ui_accent", 0).coerceIn(0, ACCENT_NAMES.size - 1)
+    /** Cor unica: vem do launcher; sem a chave la, usa a que o radio ja tinha guardado. */
+    fun accentIndex(ctx: Context): Int {
+        val lp = launcherPrefs(ctx)
+        val i = if (lp.contains("ui_accent_idx")) lp.getInt("ui_accent_idx", 0) else prefs(ctx).getInt("ui_accent", 0)
+        return i.coerceIn(0, ACCENT_NAMES.size - 1)
+    }
 
     fun accentLabel(ctx: Context): String = ACCENT_NAMES[accentIndex(ctx)]
 
-    fun setAccent(ctx: Context, index: Int) { prefs(ctx).edit().putInt("ui_accent", index).apply() }
+    fun setAccent(ctx: Context, index: Int) { launcherPrefs(ctx).edit().putInt("ui_accent_idx", index).apply() }
 
     /** Mistura a com b: t = 0 fica em a, t = 1 fica em b. */
     fun mix(a: Int, b: Int, t: Float): Int = Color.argb(

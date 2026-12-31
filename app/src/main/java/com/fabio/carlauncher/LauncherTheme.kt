@@ -82,6 +82,18 @@ internal fun MainActivity.computeNight(): Boolean = when (themeMode()) {
     }
 }
 
+// Cores de destaque: as mesmas do FS Rádio. O índice fica em ui_accent_idx, nas preferências do launcher (o rádio lê a mesma chave).
+internal val ACCENT_NAMES = arrayOf("Azul", "Verde", "Laranja", "Vermelho", "Roxo")
+private val ACCENT_NIGHT_HEX = arrayOf<String?>(null, "#81C995", "#FFB74D", "#F28B82", "#D0BCFF")
+private val ACCENT_DAY_HEX = arrayOf<String?>(null, "#1E7B34", "#C25E00", "#B3261E", "#6750A4")
+
+internal fun mixColors(a: Int, b: Int, t: Float): Int = Color.argb(
+    (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t).roundToInt(),
+    (Color.red(a) + (Color.red(b) - Color.red(a)) * t).roundToInt(),
+    (Color.green(a) + (Color.green(b) - Color.green(a)) * t).roundToInt(),
+    (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).roundToInt()
+)
+
 internal fun MainActivity.applyPalette(night: Boolean) {
     if (night) {
         colBg = Color.parseColor("#111418")
@@ -111,6 +123,15 @@ internal fun MainActivity.applyPalette(night: Boolean) {
         colIconBg = Color.parseColor("#E4EDF9")
         colRipple = Color.argb(40, 26, 95, 180)
         colDivider = Color.parseColor("#CBD4E0")
+    }
+    // Cor de destaque escolhida (o Azul mantém as cores acima).
+    val idx = prefs.getInt("ui_accent_idx", 0).coerceIn(0, ACCENT_NAMES.size - 1)
+    val hex = (if (night) ACCENT_NIGHT_HEX else ACCENT_DAY_HEX)[idx]
+    if (hex != null) {
+        val a = Color.parseColor(hex)
+        colAccent = a
+        colIconBg = mixColors(colTop, a, 0.22f)
+        colRipple = Color.argb(if (night) 45 else 40, Color.red(a), Color.green(a), Color.blue(a))
     }
 }
 

@@ -43,10 +43,25 @@ internal fun MainActivity.applyTypography(view: View) {
     if (view is ViewGroup) for (i in 0 until view.childCount) applyTypography(view.getChildAt(i))
 }
 
+internal fun MainActivity.accentIndex(): Int = prefs.getInt("ui_accent_idx", 0).coerceIn(0, ACCENT_NAMES.size - 1)
+
+/** Cor de destaque única: vale para o launcher e para o FS Rádio. */
+internal fun MainActivity.showAccentChooser() {
+    newDialog().setTitle("Cor de destaque")
+        .setSingleChoiceItems(ACCENT_NAMES, accentIndex()) { d, which ->
+            d.dismiss()
+            prefs.edit().putInt("ui_accent_idx", which).apply()
+            recreate()
+        }
+        .setNegativeButton("Cancelar", null)
+        .show()
+}
+
 internal fun MainActivity.showAppearance() {
     var changed = false
     val rows = listOf(
         LauncherRows.nav(this, isNight, "Tema claro/escuro", themeLabel()) { showThemeChooser() },
+        LauncherRows.nav(this, isNight, "Cor de destaque", ACCENT_NAMES[accentIndex()]) { showAccentChooser() },
         LauncherRows.nav(this, isNight, "Fonte") { showFontChoices() },
         LauncherRows.nav(this, isNight, "Peso da fonte") {
             newDialog().setTitle("Peso da fonte")
