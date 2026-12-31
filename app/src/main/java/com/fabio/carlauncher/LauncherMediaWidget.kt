@@ -123,10 +123,11 @@ internal fun MainActivity.buildMediaWidget(): View {
     for ((view, kind) in listOf(prev to 0, btnPlay to 1, next to 3)) {
         view.glyphColor = colText
         view.accentColor = colAccent
-        view.background = pressable(Color.TRANSPARENT, colRipple, dp(23).toFloat())
+        view.background = pressable(Color.TRANSPARENT, colRipple, dp(32).toFloat())
         view.isClickable = true
         view.setOnClickListener { mediaAction(kind) }
-        box.addView(view, LinearLayout.LayoutParams(dp(46), dp(46)).apply { leftMargin = dp(2) })
+        // Alvo de toque de 64 dp.
+        box.addView(view, LinearLayout.LayoutParams(dp(64), dp(64)).apply { leftMargin = dp(8) })
     }
     val brightness=LauncherBrightnessBar(this) { isNight }
     return LinearLayout(this).apply {

@@ -202,9 +202,17 @@ class MainActivity : Activity() {
         root.addView(homeView, FrameLayout.LayoutParams(-1, -1))
         root.addView(drawerView, FrameLayout.LayoutParams(-1, -1))
 
+        // Botões do topo com 64 dp de alvo de toque; o desenho fica no mesmo lugar e a área cresce para baixo.
+        fun topButton(v: View, action: () -> Unit): View = v.apply {
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { leftMargin = dp(8) }
+            background = pressable(Color.TRANSPARENT, colRipple, dp(24).toFloat())
+            setPadding(dp(10), dp(2), dp(10), dp(18))
+            isClickable = true
+            setOnClickListener { action() }
+        }
         floatingMenu = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        floatingMenu.addView(iconButton(ThemeModeIcon(this).apply { mode = themeMode(); tint = colMuted }) { cycleTheme() })
-        floatingMenu.addView(iconButton(GearIconView(this).apply { tint = colMuted }) { showMenu() }.apply {
+        floatingMenu.addView(topButton(ThemeModeIcon(this).apply { mode = themeMode(); tint = colMuted }) { cycleTheme() })
+        floatingMenu.addView(topButton(GearIconView(this).apply { tint = colMuted }) { showMenu() }.apply {
             setOnLongClickListener {
                 if (::nightDimmer.isInitialized) nightDimmer.disable()
                 toast("Escurecimento extra desligado.")

@@ -23,7 +23,26 @@ import java.util.Locale
 
 // ------------------------------------------------------------------ menu e diagnóstico
 
+/**
+ * Bloqueio opcional do menu de ajustes com o carro em movimento (desligado por padrão).
+ * Usa a velocidade mostrada na placa; sem velocidade válida (--), não bloqueia.
+ */
+internal fun MainActivity.movingLocked(): Boolean {
+    if (!prefs.getBoolean("ui_lock_moving", false)) return false
+    val speed = tvSpeed.text.toString().trim().toIntOrNull() ?: return false
+    if (speed < 5) return false
+    toast("Disponível com o carro parado.")
+    return true
+}
+
+internal fun MainActivity.toggleMovingLock() {
+    val on = !prefs.getBoolean("ui_lock_moving", false)
+    prefs.edit().putBoolean("ui_lock_moving", on).apply()
+    toast(if (on) "Bloqueio ligado: com 5 km/h ou mais, o menu de ajustes não abre." else "Bloqueio desligado.")
+}
+
 internal fun MainActivity.showMenu() {
+    if (movingLocked()) return
     val groups = arrayOf("Aparência", "Radares e velocidade", "Viagem e OBD2", "Manutenção", "Sistema")
     newDialog().setTitle("FS-Launcher").setItems(groups) { _, index ->
         when(index) {
@@ -86,11 +105,13 @@ internal fun MainActivity.showAndroidMenu() {
 
 internal fun MainActivity.showSystemMenu() {
     val iconLabel = if (maintenanceIconVisible()) "Ocultar ícone separado da manutenção" else "Mostrar ícone separado da manutenção"
+    val lockLabel = if (prefs.getBoolean("ui_lock_moving", false)) "Bloqueio em movimento: ligado (tocar para desligar)" else "Bloqueio em movimento: desligado (tocar para ligar)"
     val entries = listOf<Pair<String, () -> Unit>>(
         "Diagnóstico e erros" to { showDiagnosticsMenu() },
         "Backup" to { showBackupMenu() },
         "Android e permissões" to { showAndroidMenu() },
         "Todos os apps" to { showDrawer() },
+        lockLabel to { toggleMovingLock() },
         iconLabel to { toggleMaintenanceIcon() },
         "Atualizar o app" to { showUpdateDialog() },
         "Atualizar previsão do tempo" to { weatherAt=0L;weatherFailed=false;maybeFetchWeather() },
