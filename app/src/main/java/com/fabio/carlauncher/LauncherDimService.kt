@@ -34,12 +34,17 @@ import kotlin.math.abs
  * A transparencia fica na propria janela (LayoutParams.alpha), nao na view: o Android 12+ decide se deixa os
  * toques passarem pela camada olhando a opacidade da janela, e bloqueia acima de 0,8. A camada so existe
  * enquanto a intensidade for maior que zero.
+ *
+ * Opcao "tocar na tela desliga o filtro por 5 s": telas do sistema (Play Protect, instalador) recusam toques
+ * quando ha qualquer camada por cima. Uma janela invisivel de 1 pixel avisa de qualquer toque; a camada sai
+ * na hora e volta 5 s depois do ultimo toque.
  */
 class LauncherDimService : Service() {
     companion object {
         const val ACT_REOPEN = "com.fabio.carlauncher.DIM_REOPEN"
         private const val CHANNEL = "launcher_global_dim"
         private const val NOTIFICATION_ID = 915
+        private const val TOUCH_PAUSE_MS = 5000L
     }
 
     private lateinit var wm: WindowManager
@@ -47,16 +52,19 @@ class LauncherDimService : Service() {
     private var dimLp: WindowManager.LayoutParams? = null
     private var fab: LauncherDimFab? = null
     private var menu: View? = null
+    private var watcher: View? = null
     private var anim: ValueAnimator? = null
     private var curAlpha = 0f
     private var fast = false
     private var permLost = false
+    private var touchPaused = false
     private val h = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() { refreshDim(); h.postDelayed(this, 30_000) }
     }
     private val reopen = Runnable { refreshDim() }
     private val menuTimeout = Runnable { removeMenu() }
+    private val touchResume = Runnable { touchPaused = false; refreshDim() }
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> h.post { refreshDim() } }
 
     private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
@@ -101,8 +109,22 @@ class LauncherDimService : Service() {
         }
         if (permLost) { permLost = false; post(notif(false)) }
 
+        if (p.touchPause) {
+            if (watcher == null) {
+                addWatcher()
+                // O botao flutuante precisa ficar acima da janela que escuta os toques.
+                removeFab()
+            }
+        } else {
+            removeWatcher()
+            if (touchPaused) { touchPaused = false; h.removeCallbacks(touchResume) }
+        }
+
         val target = (p.level() / 100f).coerceIn(0f, maxOpacity())
-        if (target < 0.004f && curAlpha < 0.004f) {
+        if (touchPaused) {
+            anim?.cancel()
+            removeDim()
+        } else if (target < 0.004f && curAlpha < 0.004f) {
             anim?.cancel()
             removeDim()
         } else {
@@ -126,6 +148,46 @@ class LauncherDimService : Service() {
                 f.setAutoDock(p.dock)
             }
         } else removeFab()
+    }
+
+    /** Chamado por qualquer toque na tela (janela invisivel): tira a camada e agenda a volta. */
+    private fun onScreenTouch() {
+        if (fast) return
+        if (!LauncherDimPrefs(this).touchPause) return
+        h.removeCallbacks(touchResume)
+        if (!touchPaused) {
+            touchPaused = true
+            anim?.cancel()
+            removeDim()
+        }
+        h.postDelayed(touchResume, TOUCH_PAUSE_MS)
+    }
+
+    private fun addWatcher() {
+        val v = View(this)
+        v.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_OUTSIDE) onScreenTouch()
+            false
+        }
+        val lp = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        try {
+            wm.addView(v, lp)
+            watcher = v
+        } catch (e: Exception) {
+            LauncherErrorLog.record(this, "Escurecimento: janela de toque", e)
+        }
+    }
+
+    private fun removeWatcher() {
+        watcher?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        watcher = null
     }
 
     private fun hideFab(minutes: Int) {
@@ -314,6 +376,7 @@ class LauncherDimService : Service() {
         anim?.cancel()
         removeMenu()
         removeFab()
+        removeWatcher()
         removeDim()
     }
 
@@ -350,6 +413,7 @@ class LauncherDimService : Service() {
         LauncherGlobalDim.running = false
         h.removeCallbacks(tick)
         h.removeCallbacks(reopen)
+        h.removeCallbacks(touchResume)
         try { getSharedPreferences(LauncherDimPrefs.FILE, Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefListener) } catch (_: Exception) {}
         removeAll()
         super.onDestroy()

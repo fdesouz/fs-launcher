@@ -39,7 +39,8 @@ class LauncherGlobalDimUi(
             "Transicao suave: " + yesNo(p.smooth),
             "Intensidade por hora (modo por hora)",
             "Local do sol: " + String.format(Locale.US, "%.2f, %.2f", p.lat, p.lon),
-            "Fechar botao por: " + p.closeMinutes + " min"
+            "Fechar botao por: " + p.closeMinutes + " min",
+            "Tocar na tela desliga o filtro por 5 s: " + yesNo(p.touchPause)
         )
         dialog().setTitle("Escurecimento em todos os apps").setItems(options) { _, i ->
             when (i) {
@@ -55,6 +56,11 @@ class LauncherGlobalDimUi(
                 8 -> hoursDialog()
                 9 -> locationDialog()
                 10 -> slider("Minutos fechado", p.closeMinutes, 1, 120, 1, " min") { p.closeMinutes = it }
+                11 -> {
+                    p.touchPause = !p.touchPause
+                    if (p.touchPause) toast("Ligado. Toque uma vez para liberar a tela e toque de novo no botao. O filtro volta 5 s depois do ultimo toque.")
+                    changed()
+                }
             }
         }.setNegativeButton("Fechar", null).show()
     }

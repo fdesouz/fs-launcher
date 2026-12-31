@@ -48,7 +48,7 @@ class LauncherDimPrefs(c: Context) {
             fun bool(k: String) {
                 if (o.has(k)) require(o.get(k) is Boolean) { "Escurecimento global: $k invalido" }
             }
-            for (k in listOf("enabled", "closeEnabled", "smooth", "fab", "dock", "night")) bool(k)
+            for (k in listOf("enabled", "closeEnabled", "smooth", "fab", "dock", "night", "touchPause")) bool(k)
             int("mode", 0..2); int("dayPct", 0..90); int("nightPct", 0..90)
             int("tone", 0..1); int("warm", 0..100); int("closeMinutes", 1..240)
             if (o.has("lat")) {
@@ -84,6 +84,11 @@ class LauncherDimPrefs(c: Context) {
     var closeMinutes: Int
         get() = sp.getInt("closeMinutes", 10)
         set(v) = sp.edit().putInt("closeMinutes", v).apply()
+
+    /** Tocar na tela tira a camada por 5 s (telas do sistema, como o Play Protect, recusam toques com camada por cima). */
+    var touchPause: Boolean
+        get() = sp.getBoolean("touchPause", false)
+        set(v) = sp.edit().putBoolean("touchPause", v).apply()
 
     /** 0 = visivel; Long.MAX_VALUE = fechado ate reabrir; senao, hora (ms) em que reabre */
     var hiddenUntil: Long
@@ -218,12 +223,13 @@ class LauncherDimPrefs(c: Context) {
         .put("enabled", enabled).put("closeEnabled", closeEnabled).put("closeMinutes", closeMinutes)
         .put("mode", mode).put("night", night).put("dayPct", dayPct).put("nightPct", nightPct)
         .put("tone", tone).put("warm", warm).put("smooth", smooth).put("fab", fab).put("dock", dock)
+        .put("touchPause", touchPause)
         .put("lat", lat).put("lon", lon).put("hours", JSONArray(hours().toList()))
 
     fun restore(o: JSONObject) {
         validate(o)
         val e = sp.edit()
-        for (k in listOf("enabled", "closeEnabled", "smooth", "fab", "dock", "night")) if (o.has(k)) e.putBoolean(k, o.getBoolean(k))
+        for (k in listOf("enabled", "closeEnabled", "smooth", "fab", "dock", "night", "touchPause")) if (o.has(k)) e.putBoolean(k, o.getBoolean(k))
         for (k in listOf("mode", "dayPct", "nightPct", "tone", "warm", "closeMinutes")) if (o.has(k)) e.putInt(k, o.getInt(k))
         if (o.has("lat")) e.putString("lat", o.getDouble("lat").toString())
         if (o.has("lon")) e.putString("lon", o.getDouble("lon").toString())
