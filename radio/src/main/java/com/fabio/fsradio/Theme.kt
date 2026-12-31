@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.StateListDrawable
 import android.widget.EditText
 import java.lang.ref.WeakReference
@@ -21,7 +22,7 @@ import kotlin.math.tan
 /**
  * Tema claro e escuro do FS Radio, com as mesmas cores do launcher. Modo: auto, day ou night.
  * O modo e unico: vem do arquivo de preferencias do launcher (mesmo APK), entao trocar o tema em um muda o outro.
- * A cor de destaque tambem e unica: fica em ui_accent_idx nas preferencias do launcher (azul por padrao).
+ * A cor de destaque (ui_accent_idx) e o estilo (ui_preset) tambem sao unicos: ficam nas preferencias do launcher.
  */
 object Theme {
     class Pal(
@@ -56,7 +57,7 @@ object Theme {
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("fsradio", Context.MODE_PRIVATE)
 
-    /** Preferencias do launcher: guardam o modo do tema, a cor de destaque e o nascer e o por do sol do dia. */
+    /** Preferencias do launcher: guardam o modo do tema, o estilo, a cor de destaque e o nascer e o por do sol do dia. */
     private fun launcherPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
     fun mode(ctx: Context): String = launcherPrefs(ctx).getString("ui_theme_mode", "auto") ?: "auto"
@@ -69,9 +70,42 @@ object Theme {
         else -> "Automático"
     }
 
+    // ------------------------------------------------------------------ estilo (mesma tabela do launcher)
+
+    // Ordem: fundo, cartao, cartao apertado, borda (vazio = sem borda), destaque, texto, texto apagado, midia, fundo do icone, divisoria.
+    private val PRESET_NIGHT = arrayOf<Array<String>?>(
+        null,
+        arrayOf("#15171A", "#1F2227", "#2E343C", "#2A2F36", "#9DB4D0", "#E6E8EB", "#9AA1AA", "#1B1E22", "#2B333D", "#30353C"),
+        arrayOf("#121315", "#2A2D31", "#3A3E44", "", "#8AB4F8", "#E8EAED", "#9AA0A6", "#25282C", "#2F3C55", "#3C4043"),
+        arrayOf("#0A0A0B", "#17171A", "#2A2418", "#26231F", "#FFB74D", "#ECE7DF", "#A8A196", "#131316", "#2A2216", "#2D2B28")
+    )
+    private val PRESET_DAY = arrayOf<Array<String>?>(
+        null,
+        arrayOf("#ECEEF1", "#FFFFFF", "#E1E6EC", "#D9DDE2", "#3F5F8A", "#1B1F24", "#5A6470", "#FFFFFF", "#E6ECF3", "#D0D5DB"),
+        arrayOf("#F1F3F4", "#FFFFFF", "#E8EAED", "#DADCE0", "#1A73E8", "#202124", "#5F6368", "#FFFFFF", "#E8F0FE", "#DADCE0"),
+        arrayOf("#F6F1E8", "#FFFFFF", "#F0E6D5", "#E4DACB", "#C25E00", "#211C14", "#6B6254", "#FFFFFF", "#FBEBD3", "#E0D6C5")
+    )
+
+    private fun pc(s: String): Int = if (s.isEmpty()) Color.TRANSPARENT else Color.parseColor(s)
+
+    private fun presetIndex(ctx: Context): Int = launcherPrefs(ctx).getInt("ui_preset", 0).coerceIn(0, PRESET_NIGHT.size - 1)
+
+    /** Aplica o estilo escolhido sobre a paleta base; o Padrao devolve a base sem mudanca. */
+    private fun withPreset(ctx: Context, base: Pal): Pal {
+        val pv = (if (base.night) PRESET_NIGHT else PRESET_DAY)[presetIndex(ctx)] ?: return base
+        val a = pc(pv[4])
+        return Pal(
+            base.night, pc(pv[0]), pc(pv[1]), pc(pv[2]), pc(pv[3]),
+            a, base.onAccent, pc(pv[5]), pc(pv[6]),
+            pc(pv[8]), pc(pv[9]),
+            Color.argb(if (base.night) 45 else 40, Color.red(a), Color.green(a), Color.blue(a)),
+            base.green, base.amber, base.danger, base.tick, base.tickMajor
+        )
+    }
+
     // ------------------------------------------------------------------ cor de destaque
 
-    private val ACCENT_NAMES = arrayOf("Azul", "Verde", "Laranja", "Vermelho", "Roxo")
+    private val ACCENT_NAMES = arrayOf("Padrão do estilo", "Verde", "Laranja", "Vermelho", "Roxo")
     private val ACCENT_NIGHT = arrayOf(null, "#81C995", "#FFB74D", "#F28B82", "#D0BCFF")
     private val ACCENT_DAY = arrayOf(null, "#1E7B34", "#C25E00", "#B3261E", "#6750A4")
 
@@ -154,7 +188,7 @@ object Theme {
     fun init(ctx: Context): Pal {
         Fonts.install(ctx)
         val base = if (computeNight(ctx)) NIGHT else DAY
-        current = withAccent(base, accentIndex(ctx))
+        current = withAccent(withPreset(ctx, base), accentIndex(ctx))
         return current
     }
 
@@ -168,6 +202,12 @@ object Theme {
     ) {
         override fun create(): AlertDialog {
             val dialog = super.create()
+            if (presetIndex(host) > 0) {
+                // Com um estilo ativo, o fundo do dialogo usa a cor do cartao (com a mesma margem do dialogo padrao).
+                val density = host.resources.displayMetrics.density
+                val shape = GradientDrawable().apply { setColor(current.card); cornerRadius = 20f * density }
+                dialog.window?.setBackgroundDrawable(InsetDrawable(shape, (16f * density).toInt()))
+            }
             val list = windows.getOrPut(host) { mutableListOf() }
             list.removeAll { it.get() == null }
             list.add(WeakReference(dialog))
@@ -185,8 +225,9 @@ object Theme {
         val d = host.resources.displayMetrics.density
         fun dp(n: Int) = (n * d + 0.5f).toInt()
         val border = if (p.night) c("#64748B") else c("#8996A8")
+        val fill = if (presetIndex(host) > 0) p.card else if (p.night) c("#20252D") else c("#F3F5F8")
         fun shape(stroke: Int) = GradientDrawable().apply {
-            setColor(if (p.night) c("#20252D") else c("#F3F5F8"))
+            setColor(fill)
             cornerRadius = dp(8).toFloat()
             setStroke(dp(2).coerceAtLeast(1), stroke)
         }

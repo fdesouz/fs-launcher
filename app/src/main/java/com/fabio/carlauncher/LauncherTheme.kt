@@ -83,9 +83,28 @@ internal fun MainActivity.computeNight(): Boolean = when (themeMode()) {
 }
 
 // Cores de destaque: as mesmas do FS Rádio. O índice fica em ui_accent_idx, nas preferências do launcher (o rádio lê a mesma chave).
-internal val ACCENT_NAMES = arrayOf("Azul", "Verde", "Laranja", "Vermelho", "Roxo")
+// O primeiro item usa o destaque do estilo escolhido.
+internal val ACCENT_NAMES = arrayOf("Padrão do estilo", "Verde", "Laranja", "Vermelho", "Roxo")
 private val ACCENT_NIGHT_HEX = arrayOf<String?>(null, "#81C995", "#FFB74D", "#F28B82", "#D0BCFF")
 private val ACCENT_DAY_HEX = arrayOf<String?>(null, "#1E7B34", "#C25E00", "#B3261E", "#6750A4")
+
+// Estilos: o índice fica em ui_preset, nas preferências do launcher (o rádio lê a mesma chave e tem a mesma tabela).
+// Ordem das cores: fundo, cartão, cartão apertado, borda (vazio = sem borda), destaque, texto, texto apagado, mídia, fundo do ícone, divisória.
+internal val PRESET_NAMES = arrayOf("Padrão", "OEM sóbrio", "Android Auto", "Escuro com âmbar")
+internal val PRESET_NIGHT = arrayOf<Array<String>?>(
+    null,
+    arrayOf("#15171A", "#1F2227", "#2E343C", "#2A2F36", "#9DB4D0", "#E6E8EB", "#9AA1AA", "#1B1E22", "#2B333D", "#30353C"),
+    arrayOf("#121315", "#2A2D31", "#3A3E44", "", "#8AB4F8", "#E8EAED", "#9AA0A6", "#25282C", "#2F3C55", "#3C4043"),
+    arrayOf("#0A0A0B", "#17171A", "#2A2418", "#26231F", "#FFB74D", "#ECE7DF", "#A8A196", "#131316", "#2A2216", "#2D2B28")
+)
+internal val PRESET_DAY = arrayOf<Array<String>?>(
+    null,
+    arrayOf("#ECEEF1", "#FFFFFF", "#E1E6EC", "#D9DDE2", "#3F5F8A", "#1B1F24", "#5A6470", "#FFFFFF", "#E6ECF3", "#D0D5DB"),
+    arrayOf("#F1F3F4", "#FFFFFF", "#E8EAED", "#DADCE0", "#1A73E8", "#202124", "#5F6368", "#FFFFFF", "#E8F0FE", "#DADCE0"),
+    arrayOf("#F6F1E8", "#FFFFFF", "#F0E6D5", "#E4DACB", "#C25E00", "#211C14", "#6B6254", "#FFFFFF", "#FBEBD3", "#E0D6C5")
+)
+
+private fun pc(s: String): Int = if (s.isEmpty()) Color.TRANSPARENT else Color.parseColor(s)
 
 internal fun mixColors(a: Int, b: Int, t: Float): Int = Color.argb(
     (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t).roundToInt(),
@@ -124,7 +143,25 @@ internal fun MainActivity.applyPalette(night: Boolean) {
         colRipple = Color.argb(40, 26, 95, 180)
         colDivider = Color.parseColor("#CBD4E0")
     }
-    // Cor de destaque escolhida (o Azul mantém as cores acima).
+    // Estilo escolhido (o Padrão mantém as cores acima).
+    val pi = prefs.getInt("ui_preset", 0).coerceIn(0, PRESET_NAMES.size - 1)
+    val pv = (if (night) PRESET_NIGHT else PRESET_DAY)[pi]
+    if (pv != null) {
+        colBg = pc(pv[0])
+        colTop = pc(pv[1])
+        colBottom = colTop
+        colPressTop = pc(pv[2])
+        colPressBottom = colPressTop
+        colBorder = pc(pv[3])
+        colAccent = pc(pv[4])
+        colText = pc(pv[5])
+        colMuted = pc(pv[6])
+        colMedia = pc(pv[7])
+        colIconBg = pc(pv[8])
+        colDivider = pc(pv[9])
+        colRipple = Color.argb(if (night) 45 else 40, Color.red(colAccent), Color.green(colAccent), Color.blue(colAccent))
+    }
+    // Cor de destaque escolhida (o primeiro item mantém o destaque do estilo).
     val idx = prefs.getInt("ui_accent_idx", 0).coerceIn(0, ACCENT_NAMES.size - 1)
     val hex = (if (night) ACCENT_NIGHT_HEX else ACCENT_DAY_HEX)[idx]
     if (hex != null) {
@@ -133,6 +170,8 @@ internal fun MainActivity.applyPalette(night: Boolean) {
         colIconBg = mixColors(colTop, a, 0.22f)
         colRipple = Color.argb(if (night) 45 else 40, Color.red(a), Color.green(a), Color.blue(a))
     }
+    // Cores ativas para os diálogos e as linhas de menu (objetos que não enxergam a MainActivity).
+    LauncherColors.set(pv != null, colTop, colText, colMuted, colAccent)
 }
 
 /** Se o tema pedido (ou o horário, no modo Auto) mudou, recria a tela com as cores novas. */

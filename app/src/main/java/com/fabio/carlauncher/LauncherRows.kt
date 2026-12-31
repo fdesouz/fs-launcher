@@ -17,8 +17,9 @@ object LauncherRows {
     private var current: AlertDialog? = null
 
     private fun dp(a: Activity, v: Int) = (v * a.resources.displayMetrics.density + 0.5f).toInt()
-    private fun mainColor(night: Boolean) = Color.parseColor(if (night) "#E3E7ED" else "#161B22")
-    private fun mutedColor(night: Boolean) = Color.parseColor(if (night) "#A9B1BC" else "#556070")
+    // Com as cores ativas do launcher (no Padrão são os mesmos tons de sempre); sem elas, os tons fixos.
+    private fun mainColor(night: Boolean) = if (LauncherColors.ready) LauncherColors.text else Color.parseColor(if (night) "#E3E7ED" else "#161B22")
+    private fun mutedColor(night: Boolean) = if (LauncherColors.ready) LauncherColors.muted else Color.parseColor(if (night) "#A9B1BC" else "#556070")
 
     private fun ripple(a: Activity): Drawable? {
         val tv = TypedValue()

@@ -4,10 +4,39 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.StateListDrawable
 import android.widget.EditText
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
+
+/**
+ * Cores ativas do launcher para os objetos que não enxergam a MainActivity (diálogos e linhas de menu).
+ * Preenchido por applyPalette. styled = um estilo diferente do Padrão está ativo.
+ */
+object LauncherColors {
+    @Volatile var ready = false
+        private set
+    @Volatile var styled = false
+        private set
+    @Volatile var card = 0
+        private set
+    @Volatile var text = 0
+        private set
+    @Volatile var muted = 0
+        private set
+    @Volatile var accent = 0
+        private set
+
+    fun set(styled: Boolean, card: Int, text: Int, muted: Int, accent: Int) {
+        this.styled = styled
+        this.card = card
+        this.text = text
+        this.muted = muted
+        this.accent = accent
+        ready = true
+    }
+}
 
 object LauncherDialogs {
     private val windows = WeakHashMap<Activity, MutableList<WeakReference<AlertDialog>>>()
@@ -15,6 +44,12 @@ object LauncherDialogs {
         if(night) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert) {
         override fun create(): AlertDialog {
             val dialog = super.create()
+            if (LauncherColors.styled) {
+                // Com um estilo ativo, o fundo do diálogo usa a cor do cartão (com a mesma margem do diálogo padrão).
+                val density = host.resources.displayMetrics.density
+                val shape = GradientDrawable().apply { setColor(LauncherColors.card); cornerRadius = 20f * density }
+                dialog.window?.setBackgroundDrawable(InsetDrawable(shape, (16f * density).toInt()))
+            }
             val list = windows.getOrPut(host) { mutableListOf() }
             list.removeAll { it.get() == null }
             list.add(WeakReference(dialog))
@@ -27,12 +62,14 @@ object LauncherDialogs {
         val context=builder(host,night).context
         val density=host.resources.displayMetrics.density
         fun dp(n:Int)=(n*density+0.5f).toInt()
-        val textColorValue=Color.parseColor(if(night) "#E3E7ED" else "#161B22")
-        val hintColorValue=Color.parseColor(if(night) "#A9B1BC" else "#556070")
-        val accent=Color.parseColor(if(night) "#A8C7FA" else "#1A5FB4")
+        val ready=LauncherColors.ready
+        val textColorValue=if(ready) LauncherColors.text else Color.parseColor(if(night) "#E3E7ED" else "#161B22")
+        val hintColorValue=if(ready) LauncherColors.muted else Color.parseColor(if(night) "#A9B1BC" else "#556070")
+        val accent=if(ready) LauncherColors.accent else Color.parseColor(if(night) "#A8C7FA" else "#1A5FB4")
         val border=Color.parseColor(if(night) "#64748B" else "#8996A8")
+        val fill=if(LauncherColors.styled) LauncherColors.card else Color.parseColor(if(night) "#20252D" else "#F3F5F8")
         fun shape(stroke:Int)=GradientDrawable().apply {
-            setColor(Color.parseColor(if(night) "#20252D" else "#F3F5F8"))
+            setColor(fill)
             cornerRadius=dp(8).toFloat();setStroke(dp(2).coerceAtLeast(1),stroke)
         }
         return EditText(context).apply {

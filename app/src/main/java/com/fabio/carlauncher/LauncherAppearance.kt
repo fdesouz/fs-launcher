@@ -1,12 +1,17 @@
 package com.fabio.carlauncher
 
+import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 
 // Parte da MainActivity separada em arquivo próprio (funções de extensão).
@@ -57,10 +62,81 @@ internal fun MainActivity.showAccentChooser() {
         .show()
 }
 
+internal fun MainActivity.presetIndex(): Int = prefs.getInt("ui_preset", 0).coerceIn(0, PRESET_NAMES.size - 1)
+
+/** Cores da miniatura do estilo: fundo, cartão, destaque e texto apagado. O Padrão usa as cores de hoje. */
+private fun presetPreview(night: Boolean, i: Int): IntArray {
+    val pv = (if (night) PRESET_NIGHT else PRESET_DAY)[i]
+    return if (pv != null) intArrayOf(Color.parseColor(pv[0]), Color.parseColor(pv[1]), Color.parseColor(pv[4]), Color.parseColor(pv[6]))
+    else if (night) intArrayOf(Color.parseColor("#111418"), Color.parseColor("#20252D"), Color.parseColor("#A8C7FA"), Color.parseColor("#A9B1BC"))
+    else intArrayOf(Color.parseColor("#EDF0F5"), Color.parseColor("#FFFFFF"), Color.parseColor("#1A5FB4"), Color.parseColor("#556070"))
+}
+
+private fun MainActivity.presetRow(i: Int, selected: Boolean, onPick: () -> Unit): View {
+    val c = presetPreview(isNight, i)
+    val preview = FrameLayout(this).apply {
+        background = GradientDrawable().apply {
+            setColor(c[0])
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(1).coerceAtLeast(1), c[3])
+        }
+    }
+    val inner = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+    }
+    val card1 = FrameLayout(this).apply {
+        background = GradientDrawable().apply { setColor(c[1]); cornerRadius = dp(8).toFloat() }
+        addView(View(this@presetRow).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c[2]) }
+        }, FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER))
+    }
+    val card2 = FrameLayout(this).apply {
+        background = GradientDrawable().apply { setColor(c[1]); cornerRadius = dp(8).toFloat() }
+        addView(View(this@presetRow).apply {
+            background = GradientDrawable().apply { setColor(c[3]); cornerRadius = dp(2).toFloat() }
+        }, FrameLayout.LayoutParams(dp(24), dp(4), Gravity.CENTER))
+    }
+    inner.addView(card1, LinearLayout.LayoutParams(dp(40), dp(40)))
+    inner.addView(card2, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(8) })
+    preview.addView(inner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+    return LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(24), dp(10), dp(24), dp(10))
+        background = pressable(Color.TRANSPARENT, colRipple, dp(8).toFloat())
+        isClickable = true
+        setOnClickListener { onPick() }
+        addView(preview, LinearLayout.LayoutParams(dp(112), dp(56)))
+        addView(TextView(this@presetRow).apply {
+            text = PRESET_NAMES[i] + (if (selected) "  ✓" else "")
+            textSize = 18f
+            setTextColor(colText)
+            setPadding(dp(16), 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+}
+
+/** Estilo do launcher e do FS Rádio: lista com uma miniatura de cada um. */
+internal fun MainActivity.showPresetChooser() {
+    val holder = arrayOfNulls<AlertDialog>(1)
+    val cur = presetIndex()
+    val rows = PRESET_NAMES.indices.map { i ->
+        presetRow(i, i == cur) {
+            holder[0]?.dismiss()
+            prefs.edit().putInt("ui_preset", i).apply()
+            recreate()
+        }
+    }
+    holder[0] = LauncherRows.show(this, isNight, "Estilo", null, rows)
+}
+
 internal fun MainActivity.showAppearance() {
     var changed = false
     val rows = listOf(
         LauncherRows.nav(this, isNight, "Tema claro/escuro", themeLabel()) { showThemeChooser() },
+        LauncherRows.nav(this, isNight, "Estilo", PRESET_NAMES[presetIndex()]) { showPresetChooser() },
         LauncherRows.nav(this, isNight, "Cor de destaque", ACCENT_NAMES[accentIndex()]) { showAccentChooser() },
         LauncherRows.nav(this, isNight, "Fonte") { showFontChoices() },
         LauncherRows.nav(this, isNight, "Peso da fonte") {
