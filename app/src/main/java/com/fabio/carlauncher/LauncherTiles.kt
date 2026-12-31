@@ -76,9 +76,12 @@ internal fun MainActivity.refreshTiles() {
         })
     }
     dockRow.removeAllViews()
+    // Alvo de toque do dock: 76 dp de altura (80 dp da faixa menos 2 dp de margem em cima e embaixo) e 24 dp entre itens.
+    dockRow.layoutParams.height = dp(80)
+    dockRow.requestLayout()
     for (t in dockTiles) {
         dockRow.addView(dockItem(t), LinearLayout.LayoutParams(0, -1, 1f).apply {
-            setMargins(dp(4), dp(4), dp(4), dp(2))
+            setMargins(dp(12), dp(2), dp(12), dp(2))
         })
     }
     // Depois de desinstalar um app, a gaveta aberta volta atualizada.
@@ -204,8 +207,8 @@ internal fun MainActivity.dockItem(t: Tile): View {
         addView(ImageView(this@dockItem).apply {
             setImageDrawable(tileIcon(t, pkg))
             scaleType = ImageView.ScaleType.FIT_CENTER
-        }, LinearLayout.LayoutParams(dp(30), dp(30)))
-        if (prefs.getBoolean("ui_dock_labels", true)) addView(label(tileTitle(t, pkg), 11f, colMuted).apply {
+        }, LinearLayout.LayoutParams(dp(36), dp(36)))
+        if (prefs.getBoolean("ui_dock_labels", true)) addView(label(tileTitle(t, pkg), 12f, colMuted).apply {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         setOnClickListener { activateTile(t) }
@@ -252,6 +255,8 @@ internal fun MainActivity.buildDrawer() {
         setTextColor(colText)
         gravity = Gravity.CENTER
         setPadding(dp(24), dp(12), dp(24), dp(12))
+        minimumHeight = dp(76)
+        minimumWidth = dp(120)
         background = cardBg(dp(14).toFloat())
         isClickable = true
         setOnClickListener { showHome() }
