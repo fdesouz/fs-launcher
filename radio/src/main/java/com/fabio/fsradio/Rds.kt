@@ -1,15 +1,23 @@
 package com.fabio.fsradio
 
+import android.os.Binder
 import android.os.IBinder
 import android.os.Parcel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * Le o RDS do radio de fabrica chamando direto o servico de sistema do android.radio.IRadioPlayer (codigo 12,
- * getRadioInfo). A classe android.radio.RadioPlayer nao pode ser usada por reflexao (NoSuchMethodException).
- * O servico e procurado pelo nome da interface entre os servicos do sistema. O diagnostico mostra os valores crus.
+ * Le o RDS do radio de fabrica chamando direto o servico de sistema android.radio.IRadioPlayer. O servico e procurado
+ * pelo nome da interface entre os servicos do sistema.
  *
- * A resposta traz 5 textos em ordem nao confirmada; por isso cada um e classificado pelo conteudo:
- * tipo de programa (lista do RDS), texto de radio (o mais longo), nome da estacao (curto, com letra ou ponto).
+ * Ordem exata do RadioInfo (extraida do APK original, RadioInfo.readFromParcel): frequencia, tipo de busca, estereo,
+ * local, banda, indice, nome (PS), texto (RT), estado do RDS, tipo (PTY), regiao.
+ *
+ * O radio original recebe o RDS por aviso (android.radio.IRadioCallback: onEvent = 1, onStringEvent = 2), registrado
+ * com setcallback = 1 e removido com removecallback = 2. As funcoes listenStart e listenStop fazem isso so durante o
+ * diagnostico. Codigos de evento do RadioPlayer: 1 estado, 2 busca terminou, 4 estado do RDS, 7 lista mudou,
+ * 8 PS pronto, 34 tipo (PTY), 38 nome (PS), 41 texto (RT).
  *
  * Tambem envia comandos de ligar/desligar ao mesmo servico (ver TunerFlags) e le, so para diagnostico,
  * as listas de predefinicoes da central (getPreset, codigo 16).
@@ -25,20 +33,26 @@ object Rds {
     @Volatile private var presetsDump: String = ""
 
     private const val DESC = "android.radio.IRadioPlayer"
+    private const val CB_DESC = "android.radio.IRadioCallback"
+    private const val T_SET_CB = 1
+    private const val T_REMOVE_CB = 2
     private const val T_GET_INFO = 12
     private const val T_GET_PRESET = 16
     private val BAND_LABELS = arrayOf("FM1", "FM2", "FM3", "AM")
 
-    private val PTY_NAMES = setOf(
-        "none", "news", "info", "information", "sport", "sports", "talk", "rock m", "rock", "pop m", "pop",
-        "easy m", "light m", "classics", "serious classics", "other m", "weather", "finance", "children",
-        "social", "religion", "phone in", "travel", "leisure", "jazz", "country", "national m", "oldies",
-        "folk m", "documentary", "test", "alarm", "varied", "r&b", "soft r&b", "language", "culture",
-        "science", "education", "drama", "adult hits", "top 40", "soft rock", "classic rock", "current affairs",
-        "affairs", "college", "foreign language"
+    private val EVENT_NAMES = mapOf(
+        1 to "estado", 2 to "busca terminou", 4 to "estado do RDS", 7 to "lista mudou",
+        8 to "PS pronto", 34 to "tipo (PTY)", 38 to "nome (PS)", 41 to "texto (RT)"
     )
-    private val NOT_PS = setOf("rds", "on", "off", "no rds", "ta", "tp", "af", "eon", "reg", "true", "false", "null")
-    private val BAND_RE = Regex("^(fm|am)\\s*\\d?$", RegexOption.IGNORE_CASE)
+    private val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private val cbLog = ArrayList<String>()
+    @Volatile private var cbCount = 0
+    @Volatile private var cbRegistered = false
+    @Volatile private var cbPs = ""
+    @Volatile private var cbRt = ""
+    @Volatile private var cbPty = ""
+    @Volatile private var cbState = ""
+    private val cb = Cb()
 
     @Volatile private var running = false
     val isRunning: Boolean get() = running
@@ -138,28 +152,6 @@ object Rds {
         presetsDump = sb.toString().trim()
     }
 
-    private fun isPty(s: String) = s.trim().trimEnd('.').lowercase() in PTY_NAMES
-
-    /** Devolve (nome, texto, tipo, estado) a partir dos 5 textos crus. */
-    private fun classify(texts: List<String>): List<String> {
-        val all = texts.map { it.trim() }
-        var pty = ""
-        val rest = ArrayList<String>()
-        for (t in all) {
-            if (t.isEmpty()) continue
-            if (pty.isEmpty() && isPty(t)) pty = t else rest.add(t)
-        }
-        val longest = rest.maxByOrNull { it.length }
-        val rt = if (longest != null && longest.length > 8) longest else ""
-        val remaining = ArrayList(rest)
-        if (rt.isNotEmpty()) remaining.remove(rt)
-        val ps = remaining.firstOrNull {
-            it.length >= 2 && it.lowercase() !in NOT_PS && !BAND_RE.matches(it) && (it.any { c -> c.isLetter() } || it.contains('.'))
-        } ?: ""
-        val state = remaining.firstOrNull { it != ps && !BAND_RE.matches(it) } ?: ""
-        return listOf(ps, rt, pty, state)
-    }
-
     private fun read() {
         try {
             var b = binder
@@ -191,17 +183,16 @@ object Rds {
                 val scan = r.readInt()
                 val stereo = r.readInt() != 0
                 val local = r.readInt() != 0
-                val s0 = r.readString() ?: ""
-                val i0 = r.readInt()
-                val s1 = r.readString() ?: ""
-                val s2 = r.readString() ?: ""
-                val s3 = r.readString() ?: ""
-                val s4 = r.readString() ?: ""
-                val i1 = r.readInt()
-                val raw = "freq=" + freq + " busca=" + scan + " local=" + local + " s0='" + s0 + "' i0=" + i0 +
-                    " s1='" + s1 + "' s2='" + s2 + "' s3='" + s3 + "' s4='" + s4 + "' i1=" + i1
-                val c = classify(listOf(s0, s1, s2, s3, s4))
-                info = Info(c[0], c[1], c[2], c[3], stereo, raw)
+                val band = r.readString() ?: ""
+                val index = r.readInt()
+                val ps = r.readString() ?: ""
+                val rt = r.readString() ?: ""
+                val state = r.readString() ?: ""
+                val pty = r.readString() ?: ""
+                val region = r.readInt()
+                val raw = "freq=" + freq + " busca=" + scan + " estereo=" + stereo + " local=" + local + " banda='" + band +
+                    "' indice=" + index + " ps='" + ps + "' rt='" + rt + "' rds='" + state + "' pty='" + pty + "' regiao=" + region
+                info = Info(ps.trim(), rt.trim(), pty.trim(), state.trim(), stereo, raw)
                 error = ""
             } finally {
                 d.recycle()
@@ -211,8 +202,144 @@ object Rds {
             error = e.javaClass.simpleName + ": " + (e.message ?: "")
             info = null
             binder = null
+            cbRegistered = false
         }
     }
+
+    // ------------------------------------------------------------------ RDS por callback (diagnostico)
+
+    private fun logEvent(ev: Int, text: String) {
+        val name = EVENT_NAMES[ev] ?: "evento"
+        val time = synchronized(stamp) { stamp.format(Date()) }
+        val line = time + " [" + ev + " " + name + "] " + text
+        synchronized(cbLog) {
+            cbLog.add(line)
+            while (cbLog.size > 300) cbLog.removeAt(0)
+        }
+        cbCount++
+    }
+
+    private fun onInfoEvent(data: Parcel) {
+        val ev = data.readInt()
+        if (data.readInt() == 0) {
+            logEvent(ev, "sem dados (RadioInfo nulo)")
+            return
+        }
+        val freq = data.readInt()
+        val scan = data.readInt()
+        val stereo = data.readInt() != 0
+        val local = data.readInt() != 0
+        val band = data.readString() ?: ""
+        val index = data.readInt()
+        val ps = data.readString() ?: ""
+        val rt = data.readString() ?: ""
+        val state = data.readString() ?: ""
+        val pty = data.readString() ?: ""
+        val region = data.readInt()
+        if (ps.isNotBlank()) cbPs = ps.trim()
+        if (rt.isNotBlank()) cbRt = rt.trim()
+        if (pty.isNotBlank()) cbPty = pty.trim()
+        if (state.isNotBlank()) cbState = state.trim()
+        logEvent(ev, "freq=" + freq + " busca=" + scan + " estereo=" + stereo + " local=" + local + " banda='" + band +
+            "' indice=" + index + " ps='" + ps + "' rt='" + rt + "' rds='" + state + "' pty='" + pty + "' regiao=" + region)
+    }
+
+    private fun onStringEvent(data: Parcel) {
+        val ev = data.readInt()
+        val s = (data.readString() ?: "").trim()
+        when (ev) {
+            38 -> cbPs = s
+            41 -> cbRt = s
+            34 -> cbPty = s
+            4 -> cbState = s
+        }
+        logEvent(ev, "texto='" + s + "'")
+    }
+
+    /** Receptor dos avisos do tuner. So le; responde sem erro. */
+    private class Cb : Binder() {
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code == IBinder.INTERFACE_TRANSACTION) {
+                reply?.writeString(CB_DESC)
+                return true
+            }
+            try { data.enforceInterface(CB_DESC) } catch (_: Exception) { }
+            try {
+                when (code) {
+                    1 -> onInfoEvent(data)
+                    2 -> onStringEvent(data)
+                    else -> logEvent(code, "codigo de transacao desconhecido")
+                }
+            } catch (e: Throwable) {
+                logEvent(code, "erro ao ler o evento: " + e.javaClass.simpleName + " " + (e.message ?: ""))
+            }
+            reply?.writeNoException()
+            return true
+        }
+    }
+
+    /** Registra o callback no servico (setcallback). Devolve "ok" ou o erro. */
+    fun listenStart(): String {
+        try {
+            var b = binder
+            if (b == null || !b.isBinderAlive) {
+                b = findBinder()
+                binder = b
+            }
+            if (b == null) return "serviço não encontrado"
+            synchronized(cbLog) { cbLog.clear() }
+            cbCount = 0
+            cbPs = ""
+            cbRt = ""
+            cbPty = ""
+            cbState = ""
+            val d = Parcel.obtain()
+            val r = Parcel.obtain()
+            try {
+                d.writeInterfaceToken(DESC)
+                d.writeStrongBinder(cb)
+                b.transact(T_SET_CB, d, r, 0)
+                r.readException()
+            } finally {
+                d.recycle()
+                r.recycle()
+            }
+            cbRegistered = true
+            return "ok"
+        } catch (e: Throwable) {
+            return e.javaClass.simpleName + " " + (e.message ?: "")
+        }
+    }
+
+    /** Remove o callback (removecallback). Devolve "ok" ou o erro. */
+    fun listenStop(): String {
+        try {
+            val b = binder ?: return "sem conexão"
+            val d = Parcel.obtain()
+            val r = Parcel.obtain()
+            try {
+                d.writeInterfaceToken(DESC)
+                d.writeStrongBinder(cb)
+                b.transact(T_REMOVE_CB, d, r, 0)
+                r.readException()
+            } finally {
+                d.recycle()
+                r.recycle()
+            }
+            cbRegistered = false
+            return "ok"
+        } catch (e: Throwable) {
+            cbRegistered = false
+            return e.javaClass.simpleName + " " + (e.message ?: "")
+        }
+    }
+
+    fun listenCount(): Int = cbCount
+    fun listenPs(): String = cbPs
+    fun listenRt(): String = cbRt
+    fun listenPty(): String = cbPty
+    fun listenState(): String = cbState
+    fun listenLog(): List<String> = synchronized(cbLog) { ArrayList(cbLog) }
 
     fun diag(): String {
         val i = info
@@ -221,6 +348,7 @@ object Rds {
         else "RDS indisponível: " + (if (error.isEmpty()) "aguardando leitura" else error)
         return base +
             (if (lastSend.isEmpty()) "" else "\nÚltimo comando: " + lastSend) +
+            "\nCallback do RDS: " + (if (cbRegistered) "registrado" else "não registrado") + ", eventos=" + cbCount +
             (if (presetsDump.isEmpty()) "" else "\nPredefinições da central:\n" + presetsDump)
     }
 }

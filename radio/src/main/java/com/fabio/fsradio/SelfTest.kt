@@ -381,6 +381,39 @@ object SelfTest {
             line("Banda " + RadioClient.BAND_NAMES.getOrElse(st().band) { "?" } + ", " + fx(st().freqKhz) + (if (back) " (restaurado)" else " (não voltou à frequência " + origFreq + ")"))
             TunerFlags.apply(ctx)
             line("Opções AF, TA, EON e Local reenviadas com as suas escolhas feitas no app (as que você nunca mexeu não são reenviadas).")
+
+            head("11. RDS por callback (android.radio.IRadioCallback)", "11/11 RDS por callback…")
+            if (cancelled) {
+                line("Pulado (teste cancelado).")
+            } else if (st().band == RadioClient.BAND_AM) {
+                line("A banda de antes era AM: troque para FM e rode o teste de novo para esta fase.")
+            } else {
+                line("Eventos: 1 estado, 2 busca terminou, 4 estado do RDS, 7 lista mudou, 8 PS pronto, 34 tipo (PTY), 38 nome (PS), 41 texto (RT).")
+                line("Nesta fase o callback fica registrado no serviço. Se o rádio de fábrica parar de atualizar depois, reinicie o rádio.")
+                val reg = Rds.listenStart()
+                chk("Registro do callback (setcallback)", reg == "ok", reg)
+                if (reg == "ok") {
+                    val list = pick(if (fmSaved.isNotEmpty()) fmSaved else listOf(98100), 8)
+                    for ((n, k) in list.withIndex()) {
+                        if (cancelled) break
+                        progress("11/11 RDS por callback " + (n + 1) + " de " + list.size + ": " + fm(k))
+                        val before = Rds.listenCount()
+                        RadioClient.tune(k)
+                        nap(7000)
+                        val got = Rds.listenCount() - before
+                        line("  " + fm(k) + ": " + got + " eventos; nome='" + Rds.listenPs() + "' texto='" + Rds.listenRt() + "' tipo='" + Rds.listenPty() +
+                            "' estado do RDS='" + Rds.listenState() + "'; getRadioInfo agora: " + (if (Rds.info != null) "com dados" else "nulo"))
+                    }
+                    val total = Rds.listenCount()
+                    chk("Eventos recebidos por callback", total > 0, total.toString() + " eventos no total")
+                    line("Registro dos eventos (até 300):")
+                    for (l in Rds.listenLog()) line("  " + l)
+                    line("Remoção do callback (removecallback): " + Rds.listenStop())
+                }
+                RadioClient.tune(origFreq)
+                nap(2500)
+                line("Voltando à estação " + fx(origFreq) + " (leitura atual: " + fx(st().freqKhz) + ")")
+            }
             return finish()
         }
     }
