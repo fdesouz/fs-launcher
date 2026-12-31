@@ -205,7 +205,9 @@ object Theme {
             if (presetIndex(host) > 0) {
                 // Com um estilo ativo, o fundo do dialogo usa a cor do cartao (com a mesma margem do dialogo padrao).
                 val density = host.resources.displayMetrics.density
-                val shape = GradientDrawable().apply { setColor(current.card); cornerRadius = 20f * density }
+                // Le a cor fora do apply: dentro dele, current seria Drawable.getCurrent().
+                val cardColor = Theme.current.card
+                val shape = GradientDrawable().apply { setColor(cardColor); cornerRadius = 20f * density }
                 dialog.window?.setBackgroundDrawable(InsetDrawable(shape, (16f * density).toInt()))
             }
             val list = windows.getOrPut(host) { mutableListOf() }
