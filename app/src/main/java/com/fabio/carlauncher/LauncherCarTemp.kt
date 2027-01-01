@@ -7,9 +7,9 @@ import android.content.IntentFilter
 
 /**
  * Temperatura externa lida do carro pela central (painel CAN Hiworld). A central avisa por broadcast
- * (hcn.air.outdoor_temp, extra hcn.air.extra.outdoor_temp, em graus Celsius) quando o valor muda.
- * O ultimo valor fica guardado (last) e a Home o mostra o tempo todo; current devolve o valor so
- * enquanto ele tiver ate 30 minutos, para a Home saber se a leitura e recente.
+ * (hcn.air.outdoor_temp, extra hcn.air.extra.outdoor_temp, em graus Celsius) so quando o valor muda.
+ * O ultimo valor fica guardado (last) e a Home o mostra o tempo todo; ageMs diz ha quanto tempo ele chegou.
+ * current devolve o valor so enquanto ele tiver ate 30 minutos.
  */
 object LauncherCarTemp {
     private const val ACTION = "hcn.air.outdoor_temp"
@@ -66,6 +66,13 @@ object LauncherCarTemp {
 
     /** Ultima temperatura do carro, sem limite de idade; nulo so se nunca chegou uma leitura. */
     fun last(): Float? = value
+
+    /** Ha quantos milissegundos chegou a ultima leitura; Long.MAX_VALUE se nunca chegou. */
+    fun ageMs(): Long {
+        if (value == null) return Long.MAX_VALUE
+        val age = System.currentTimeMillis() - at
+        return if (age < 0L) Long.MAX_VALUE else age
+    }
 
     /** Ultima temperatura do carro, ou nulo se nunca chegou ou se tem mais de 30 minutos. */
     fun current(): Float? {

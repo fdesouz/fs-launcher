@@ -150,25 +150,41 @@ internal fun MainActivity.buildInfoBar(): View {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(6), 0, 0, 0)
     }
-    // Duas temperaturas: "C" = sensor do carro (sempre visível), "P" = previsão. A letra é pequena e o número maior.
-    fun tempRow(tag: String, value: TextView, extra: View?): LinearLayout {
+    // Linha 1: "C" = sensor do carro e "P" = previsão, lado a lado. A letra é pequena e o número maior.
+    fun tempGroup(tag: String, value: TextView): LinearLayout {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.BOTTOM
         row.addView(label(tag, 11f, colMuted).apply { setPadding(0, 0, dp(4), dp(4)) })
         row.addView(value)
-        if (extra != null) row.addView(extra)
         return row
     }
     val carTemp = label("--°", 22f, colMuted, light = true)
     carTemp.contentDescription = "Temperatura externa do carro"
     tvCarTemp = carTemp
     tvTemp = label("--°", 22f, colText, light = true)
-    tvCond = label("", 11f, colMuted).apply { maxLines = 1; maxWidth = dp(68); ellipsize = TextUtils.TruncateAt.END; setPadding(dp(6), 0, 0, dp(4)) }
-    info.addView(tempRow("C", carTemp, null), LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
-    info.addView(tempRow("P", tvTemp, tvCond), LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
-    tvCity = label("", 12f, colMuted)
-    info.addView(tvCity, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
+    tvCond = label("", 11f, colMuted).apply { maxLines = 1; maxWidth = dp(120); ellipsize = TextUtils.TruncateAt.END }
+    val temps = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.BOTTOM
+    }
+    temps.addView(tempGroup("C", carTemp))
+    temps.addView(tempGroup("P", tvTemp), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(16) })
+    info.addView(temps, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
+    // Linha 2: condição e cidade.
+    tvCity = label("", 12f, colMuted).apply {
+        maxLines = 1
+        maxWidth = dp(90)
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(dp(10), 0, 0, 0)
+    }
+    val place = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+    }
+    place.addView(tvCond)
+    place.addView(tvCity)
+    info.addView(place, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
     tvWeatherRisk = label("Chuva — · UV —", 11f, colMuted).apply {
         setSingleLine(true)
         maxWidth = dp(150)
@@ -294,7 +310,8 @@ internal fun MainActivity.buildInfoBar(): View {
         setBaselineAligned(false)
         addView(LauncherBluetoothPanel(this@buildInfoBar, isNight),
             LinearLayout.LayoutParams(dp(128), -2).apply { rightMargin = dp(8) })
-        addView(left, LinearLayout.LayoutParams(-2, -2))
+        // O bloco do tempo desce um pouco para não ficar sob os botões do topo (tema e engrenagem).
+        addView(left, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(26) })
     }
     val connectionAndWeatherBlock = FrameLayout(this).apply {
         addView(connectionAndWeather, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
@@ -346,8 +363,8 @@ internal fun MainActivity.requestWeather(lat: Double, lon: Double): Weather? = L
 internal fun MainActivity.weatherKind(code: Int): Int = LauncherWeather.kind(code)
 
 /**
- * Duas temperaturas: "C" = sensor do carro (sempre mostra a ultima leitura; no tom apagado quando tem mais de 30 min)
- * e "P" = previsão.
+ * Duas temperaturas: "C" = sensor do carro (sempre mostra a ultima leitura, em cor normal;
+ * fica esmaecida so se tiver mais de 6 h) e "P" = previsão.
  */
 internal fun MainActivity.showTemperature(forecast: Double?) {
     val p = if (forecast != null) forecast.roundToInt().toString() + "°" else "--°"
@@ -358,7 +375,21 @@ internal fun MainActivity.showTemperature(forecast: Double?) {
     val last = LauncherCarTemp.last()
     val c = if (last != null) last.roundToInt().toString() + "°" else "--°"
     if (car.text.toString() != c) car.text = c
-    car.setTextColor(if (LauncherCarTemp.current() != null) colText else colMuted)
+    car.setTextColor(if (last != null) colText else colMuted)
+    car.alpha = if (last != null && LauncherCarTemp.ageMs() > 6L * 3_600_000L) 0.55f else 1f
+}
+
+/** Linha do diálogo "Chuva e UV" com a temperatura do carro e há quanto tempo ela chegou. */
+internal fun carTempLine(): String {
+    val t = LauncherCarTemp.last()
+        ?: return "Temperatura do carro: ainda sem leitura. A central só avisa quando o valor muda."
+    val min = LauncherCarTemp.ageMs() / 60_000L
+    val ago = when {
+        min < 1L -> "agora"
+        min < 60L -> "há $min min"
+        else -> "há ${min / 60L} h"
+    }
+    return "Temperatura do carro: ${t.roundToInt()}° (lida $ago)"
 }
 
 internal fun MainActivity.updateWeatherViews() {
@@ -382,7 +413,7 @@ internal fun MainActivity.updateWeatherViews() {
 
 internal fun MainActivity.showWeatherDetails() {
     newDialog().setTitle("Chuva e UV")
-        .setMessage(LauncherWeather.details(weather, weatherFailed))
+        .setMessage(LauncherWeather.details(weather, weatherFailed) + "\n\n" + carTempLine())
         .setPositiveButton("Atualizar") { _, _ ->
             weatherAt = 0L
             weatherFailed = false
