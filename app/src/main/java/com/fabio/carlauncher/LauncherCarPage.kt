@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -56,12 +57,13 @@ internal fun batteryColor(volts: Float, rpm: Int): Int? = when {
  * Segurar um cartão: mover (trocar de lugar dentro do grupo), renomear ou restaurar.
  */
 internal class LauncherCarPage(private val host: MainActivity, private val root: FrameLayout) {
-    private class Gauge(val id: String, val group: String, val view: View, val value: TextView, val unit: TextView)
+    private class Gauge(val id: String, val group: String, val view: View, val title: TextView, val value: TextView, val unit: TextView)
 
     private val motorIds = listOf("rpm", "speed", "load", "thr", "coolant", "battery")
     private val cvtIds = listOf("cvt", "ratio", "pri", "sec")
     private val gauges = HashMap<String, Gauge>()
     private var moveFrom: String? = null
+    private var fitKey = 0
 
     private var container: View? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -145,6 +147,7 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
     private fun gauge(id: String, group: String): Gauge {
         val box = host.card().apply {
             gravity = Gravity.CENTER
+            minimumHeight = host.dp(88)
             setPadding(host.dp(6), host.dp(8), host.dp(6), host.dp(8))
             setOnClickListener { onGaugeTap(id) }
             setOnLongClickListener {
@@ -152,10 +155,11 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
                 true
             }
         }
-        box.addView(host.label(title(id), 12f, host.colMuted).apply {
+        val titleView = host.label(title(id), 12f, host.colMuted).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-        })
+        }
+        box.addView(titleView)
         val value = host.label("--", 28f, host.colText, bold = true)
         box.addView(value, LinearLayout.LayoutParams(-2, -2).apply { topMargin = host.dp(2) })
         val unitView = host.label(unitOf(id), 11f, host.colMuted).apply {
@@ -163,7 +167,7 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
             ellipsize = TextUtils.TruncateAt.END
         }
         box.addView(unitView)
-        val g = Gauge(id, group, box, value, unitView)
+        val g = Gauge(id, group, box, titleView, value, unitView)
         gauges[id] = g
         return g
     }
@@ -266,6 +270,7 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         dialog.show()
     }
 
+    /** Linha de células de mesma largura. height = -1 preenche a altura que a linha recebe. */
     private fun row(cells: List<View>, height: Int): LinearLayout = LinearLayout(host).apply {
         orientation = LinearLayout.HORIZONTAL
         cells.forEachIndexed { i, v ->
@@ -275,14 +280,15 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         }
     }
 
-    private fun group(title: String, titleColor: Int, rows: List<List<View>>, height: Int): LinearLayout {
+    /** Grupo de cartões: as linhas dividem a altura disponível do grupo. */
+    private fun group(title: String, titleColor: Int, rows: List<List<View>>): LinearLayout {
         val g = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
         g.addView(host.label(title, 12f, titleColor).apply {
             gravity = Gravity.START
             setPadding(host.dp(4), 0, 0, host.dp(4))
         }, LinearLayout.LayoutParams(-2, -2))
         rows.forEachIndexed { r, cells ->
-            g.addView(row(cells, height), LinearLayout.LayoutParams(-1, -2).apply {
+            g.addView(row(cells, -1), LinearLayout.LayoutParams(-1, 0, 1f).apply {
                 if (r < rows.size - 1) bottomMargin = host.dp(8)
             })
         }
@@ -290,8 +296,8 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
     }
 
     private fun chip(text: String, action: () -> Unit): View =
-        host.label(text, 14f, host.colText).apply {
-            setPadding(host.dp(8), host.dp(10), host.dp(8), host.dp(10))
+        host.label(text, 16f, host.colText).apply {
+            setPadding(host.dp(8), host.dp(14), host.dp(8), host.dp(14))
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             background = host.cardBg(host.dp(14).toFloat())
@@ -299,10 +305,35 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
             setOnClickListener { action() }
         }
 
+    /** Ajusta o tamanho do número, do título e da unidade ao tamanho real dos cartões (altura e largura). */
+    private fun fitText() {
+        val list = gauges.values.toList()
+        if (list.isEmpty()) return
+        val d = host.resources.displayMetrics.density
+        val h = list.minOf { it.view.height }
+        val w = list.minOf { it.view.width }
+        if (h <= 0 || w <= 0) return
+        val hdp = h / d
+        val wdp = w / d
+        val valueSp = minOf(hdp * 0.34f, wdp * 0.30f).coerceIn(28f, 72f)
+        val titleSp = minOf(hdp * 0.14f, wdp * 0.12f).coerceIn(12f, 22f)
+        val unitSp = (titleSp * 0.8f).coerceIn(11f, 18f)
+        val key = (valueSp * 10).toInt() * 1000 + (titleSp * 10).toInt()
+        if (key == fitKey) return
+        fitKey = key
+        val s = host.prefs.getFloat("ui_scale", 1f)
+        list.forEach { g ->
+            g.value.setTextSize(TypedValue.COMPLEX_UNIT_SP, valueSp * s)
+            g.title.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSp * s)
+            g.unit.setTextSize(TypedValue.COMPLEX_UNIT_SP, unitSp * s)
+        }
+    }
+
     fun show() {
         if (container != null) return
         gauges.clear()
         moveFrom = null
+        fitKey = 0
 
         val panel = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
@@ -351,16 +382,18 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
         tvPri = gauges["pri"]?.value
         tvSec = gauges["sec"]?.value
 
+        // Os grupos ficam com toda a altura que sobra; as linhas de cartões dividem essa altura.
         val groups = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
         groups.addView(
-            group("MOTOR", host.colMuted, motor.map { it.view }.chunked(3), host.dp(88)),
-            LinearLayout.LayoutParams(0, -2, 3f).apply { rightMargin = host.dp(12) }
+            group("MOTOR", host.colMuted, motor.map { it.view }.chunked(3)),
+            LinearLayout.LayoutParams(0, -1, 3f).apply { rightMargin = host.dp(12) }
         )
         groups.addView(
-            group("CÂMBIO CVT", host.colAccent, cvtGroup.map { it.view }.chunked(2), host.dp(88)),
-            LinearLayout.LayoutParams(0, -2, 2f)
+            group("CÂMBIO CVT", host.colAccent, cvtGroup.map { it.view }.chunked(2)),
+            LinearLayout.LayoutParams(0, -1, 2f)
         )
-        content.addView(groups, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(6) })
+        groups.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitText() }
+        content.addView(groups, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = host.dp(6) })
 
         val info = host.label("Contador 2103: --", 12f, host.colMuted).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -377,7 +410,7 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
                     chip("Viagem GPS") { host.extras.showSettings() },
                     chip("Radares") { host.radarUi.showMenu() }
                 ),
-                host.dp(48)
+                host.dp(56)
             ),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = host.dp(8) }
         )
@@ -391,7 +424,7 @@ internal class LauncherCarPage(private val host: MainActivity, private val root:
                     chip("Registro de erros") { host.showErrorLog() },
                     recChip
                 ),
-                host.dp(48)
+                host.dp(56)
             ),
             LinearLayout.LayoutParams(-1, -2)
         )
