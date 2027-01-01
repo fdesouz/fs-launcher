@@ -71,6 +71,9 @@ import kotlin.math.sin
 /** Legenda sob a placa de velocidade: "km/h", "km/h · OBD" ou "km/h · GPS". */
 internal var speedUnitLabel: TextView? = null
 
+/** Temperatura do carro (sensor CAN), na linha "C" do bloco do tempo. */
+internal var tvCarTemp: TextView? = null
+
 // ------------------------------------------------------------------ home
 
 internal fun MainActivity.buildHome() {
@@ -147,16 +150,24 @@ internal fun MainActivity.buildInfoBar(): View {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(6), 0, 0, 0)
     }
-    val line1 = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.BOTTOM
+    // Duas temperaturas: "C" = sensor do carro (sempre visível), "P" = previsão. A letra é pequena e o número maior.
+    fun tempRow(tag: String, value: TextView, extra: View?): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.BOTTOM
+        row.addView(label(tag, 11f, colMuted).apply { setPadding(0, 0, dp(4), dp(4)) })
+        row.addView(value)
+        if (extra != null) row.addView(extra)
+        return row
     }
-    tvTemp = label("--°", 28f, colText, light = true)
+    val carTemp = label("--°", 22f, colMuted, light = true)
+    carTemp.contentDescription = "Temperatura externa do carro"
+    tvCarTemp = carTemp
+    tvTemp = label("--°", 22f, colText, light = true)
     tvCond = label("", 11f, colMuted).apply { maxLines = 1; maxWidth = dp(68); ellipsize = TextUtils.TruncateAt.END; setPadding(dp(6), 0, 0, dp(4)) }
-    line1.addView(tvTemp)
-    line1.addView(tvCond)
+    info.addView(tempRow("C", carTemp, null), LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
+    info.addView(tempRow("P", tvTemp, tvCond), LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
     tvCity = label("", 12f, colMuted)
-    info.addView(line1, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
     info.addView(tvCity, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
     tvWeatherRisk = label("Chuva — · UV —", 11f, colMuted).apply {
         setSingleLine(true)
@@ -300,7 +311,7 @@ internal fun MainActivity.buildInfoBar(): View {
 // ------------------------------------------------------------------ tempo
 
 internal fun MainActivity.maybeFetchWeather() {
-    // Chamada a cada 2 s pelo ticker: aproveita para atualizar a temperatura do carro no número grande.
+    // Chamada a cada 2 s pelo ticker: aproveita para atualizar a temperatura do carro.
     updateWeatherViews()
     val a = anyLoc ?: return
     val now = SystemClock.elapsedRealtime()
@@ -334,20 +345,20 @@ internal fun MainActivity.requestWeather(lat: Double, lon: Double): Weather? = L
 
 internal fun MainActivity.weatherKind(code: Int): Int = LauncherWeather.kind(code)
 
-/** Numero grande: temperatura do carro quando ha leitura recente (com a marca "carro"), senao a da previsao. */
+/**
+ * Duas temperaturas: "C" = sensor do carro (sempre mostra a ultima leitura; no tom apagado quando tem mais de 30 min)
+ * e "P" = previsão.
+ */
 internal fun MainActivity.showTemperature(forecast: Double?) {
-    val car = LauncherCarTemp.current()
-    if (car != null) {
-        val base = car.roundToInt().toString() + "°"
-        val s = SpannableString(base + " carro")
-        s.setSpan(RelativeSizeSpan(0.4f), base.length, s.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        if (tvTemp.text.toString() != s.toString()) tvTemp.text = s
-        tvTemp.contentDescription = "Temperatura externa do carro"
-    } else {
-        val t = if (forecast != null) forecast.roundToInt().toString() + "°" else "--°"
-        if (tvTemp.text.toString() != t) tvTemp.text = t
-        tvTemp.contentDescription = "Temperatura da previsão"
-    }
+    val p = if (forecast != null) forecast.roundToInt().toString() + "°" else "--°"
+    if (tvTemp.text.toString() != p) tvTemp.text = p
+    tvTemp.contentDescription = "Temperatura da previsão"
+
+    val car = tvCarTemp ?: return
+    val last = LauncherCarTemp.last()
+    val c = if (last != null) last.roundToInt().toString() + "°" else "--°"
+    if (car.text.toString() != c) car.text = c
+    car.setTextColor(if (LauncherCarTemp.current() != null) colText else colMuted)
 }
 
 internal fun MainActivity.updateWeatherViews() {
